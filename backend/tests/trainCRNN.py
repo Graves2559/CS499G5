@@ -45,7 +45,7 @@ DATASETS = {
         "revision": "fbdad97500ce54635c0d1ba306bf535cb40656cf",
         "train_split": "train",
         "validation_split": "validation",
-        "label_column": "label",
+        "label_column": "text",
         "alphabet": IAM_ALPHABET,
         "train_examples": 6482,
         "validation_examples": 976,
@@ -90,21 +90,22 @@ def decode_dataset_image(value: Any) -> Image.Image:
 
 
 
-def normalize_dataset(cfg: dict[str, Any]) -> datasets.Dataset:
-    dataset = load_dataset(
+
+def normalize_dataset(
+    cfg: dict[str, Any], split: str | None = None
+) -> datasets.IterableDataset:
+    stream = load_dataset(
         cfg["name"],
-        revision=cfg.get("revision"),
-        split=cfg["train_split"],
+        revision=cfg["revision"],
+        split=split or cfg["train_split"],
         streaming=True,
     ).cast_column("image", DatasetImage(decode=False))
 
-    img_column  = dataset.get("image_col", "image")
-    lbl_column  = dataset.get("label_col", "label")
-    extra_columns = [c for c in dataset.column_names if c not in ("image", "label")]
-    if extra_columns:
-        print(f"Warning: Dataset {cfg['name']} has unexpected columns: {extra_columns}", file=sys.stderr)
-    dataset = dataset.cast_column("Image", DatasetImage(decode=False))
-    return dataset
+    source_label_column = cfg["label_column"]
+    if source_label_column != "label":
+        stream = stream.rename_column(source_label_column, "label")
+
+    return stream.select_columns(["image", "label"])
 
 
 def collate_batch(
@@ -192,6 +193,7 @@ def ctc_greedy_decode(
     return decoded
 
 
+
 def progress_total(sample_limit: int, known_examples: int | None) -> int | None:
     if sample_limit > 0:
         return min(sample_limit, known_examples) if known_examples else sample_limit
@@ -229,7 +231,9 @@ def read_checkpoint(checkpoint_path: Path, device: torch.device) -> dict[str, An
 
 
 def load_checkpoint_model(
-    checkpoint_path: Path, device: torch.device, alphabet: str
+    checkpoint_path: Path,
+    device: torch.device,
+    alphabet: str,
 ) -> CRNN:
     checkpoint = read_checkpoint(checkpoint_path, device)
     if checkpoint["alphabet"] != alphabet:
@@ -322,28 +326,30 @@ def validate(
     model: CRNN,
     args: argparse.Namespace,
     device: torch.device,
-    cfg: dict[str, Any],
+    configs: list[dict[str, Any]],
     alphabet: str,
 ) -> tuple[float, float, float, float]:
     model.eval()
-    val_dataset = load_dataset(
-        cfg["name"],
-        revision=cfg["revision"],
-        split=cfg["validation_split"],
-        streaming=True,
-    ).cast_column("image", DatasetImage(decode=False))
-    val_loss_total = 0.0
-    val_batch_count = 0
-    correct_predictions = 0
-    validation_samples = 0
-    total_character_errors = 0
-    total_characters = 0
-    total_word_errors = 0
-    total_words = 0
     ctc_loss = nn.CTCLoss(blank=BLANK_ID, zero_infinity=True)
-    validation_total = progress_total(
-        args.val_samples, cfg.get("validation_examples")
-    )
+    char_to_id = {character: index + 1 for index, character in enumerate(alphabet)}
+    source_metrics: list[dict[str, float | int | str]] = []
+    known_validation_examples = [
+        cfg["validation_examples"]
+        for cfg in configs
+        if "validation_examples" in cfg
+    ]
+    if len(known_validation_examples) == len(configs):
+        if args.val_samples > 0:
+            validation_total = sum(
+                min(args.val_samples, count)
+                for count in known_validation_examples
+            )
+        else:
+            validation_total = sum(known_validation_examples)
+    else:
+        validation_total = (
+            args.val_samples * len(configs) if args.val_samples > 0 else None
+        )
     with tqdm(
         total=validation_total,
         desc="Validation",
@@ -351,50 +357,87 @@ def validate(
         miniters=progress_miniters(validation_total, args.batch_size),
     ) as progress:
         with torch.inference_mode():
-            for images, targets, target_lengths, image_widths in batches(
-                val_dataset,
-                args.batch_size,
-                args.val_samples,
-                cfg["label_column"],
-                {character: index + 1 for index, character in enumerate(alphabet)},
-            ):
-                images = images.to(device)
-                logits = model(images)
-                log_probs = logits.log_softmax(dim=2)
-                input_lengths = cnn_output_lengths(image_widths)
-                val_loss_total += ctc_loss(
-                    log_probs, targets, input_lengths, target_lengths
-                ).item()
-                val_batch_count += 1
+            for cfg in configs:
+                val_stream = normalize_dataset(cfg, split=cfg["validation_split"])
+                metrics: dict[str, float | int | str] = {
+                    "name": cfg["name"],
+                    "loss_total": 0.0,
+                    "batches": 0,
+                    "samples": 0,
+                    "correct": 0,
+                    "character_errors": 0,
+                    "characters": 0,
+                    "word_errors": 0,
+                    "words": 0,
+                }
+                for images, targets, target_lengths, image_widths in batches(
+                    val_stream,
+                    args.batch_size,
+                    args.val_samples,
+                    "label",
+                    char_to_id,
+                ):
+                    images = images.to(device)
+                    logits = model(images)
+                    log_probs = logits.log_softmax(dim=2)
+                    input_lengths = cnn_output_lengths(image_widths)
+                    metrics["loss_total"] += ctc_loss(
+                        log_probs, targets, input_lengths, target_lengths
+                    ).item()
+                    metrics["batches"] += 1
 
-                predictions = ctc_greedy_decode(logits, input_lengths, alphabet)
-                target_sequences = targets.split(target_lengths.tolist())
-                character_errors = 0
-                character_count = 0
-                word_errors = 0
-                word_count = 0
-                for pred_text, target_seq in zip(predictions, target_sequences):
-                    target_text = "".join(alphabet[i - 1] for i in target_seq)
-                    if pred_text == target_text:
-                        correct_predictions += 1
-                    character_errors += edit_distance(target_text, pred_text)
-                    character_count += len(target_text)
-                    reference_words = target_text.split()
-                    predicted_words = pred_text.split()
-                    word_errors += edit_distance(reference_words, predicted_words)
-                    word_count += len(reference_words)
-                total_character_errors += character_errors
-                total_characters += character_count
-                total_word_errors += word_errors
-                total_words += word_count
-                validation_samples += len(target_sequences)
-                progress.update(len(target_sequences))
+                    predictions = ctc_greedy_decode(logits, input_lengths, alphabet)
+                    target_sequences = targets.split(target_lengths.tolist())
+                    for prediction, target_sequence in zip(
+                        predictions, target_sequences
+                    ):
+                        target = "".join(
+                            alphabet[index - 1] for index in target_sequence
+                        )
+                        metrics["correct"] += prediction == target
+                        metrics["character_errors"] += edit_distance(
+                            target, prediction
+                        )
+                        metrics["characters"] += len(target)
+                        metrics["word_errors"] += edit_distance(
+                            target.split(), prediction.split()
+                        )
+                        metrics["words"] += len(target.split())
+                    metrics["samples"] += len(target_sequences)
+                    progress.update(len(target_sequences))
+                if metrics["batches"] == 0:
+                    raise RuntimeError(
+                        f"Validation split for {cfg['name']} produced no batches."
+                    )
+                source_metrics.append(metrics)
 
-    if val_batch_count == 0:
+    if not source_metrics:
         raise RuntimeError("The validation split produced no batches.")
+    total_samples = sum(int(metrics["samples"]) for metrics in source_metrics)
+    total_correct = sum(int(metrics["correct"]) for metrics in source_metrics)
+    total_character_errors = sum(
+        int(metrics["character_errors"]) for metrics in source_metrics
+    )
+    total_characters = sum(int(metrics["characters"]) for metrics in source_metrics)
+    total_word_errors = sum(
+        int(metrics["word_errors"]) for metrics in source_metrics
+    )
+    total_words = sum(int(metrics["words"]) for metrics in source_metrics)
+    for metrics in source_metrics:
+        print(
+            f"Validation {metrics['name']} | "
+            f"loss={float(metrics['loss_total']) / int(metrics['batches']):.4f} | "
+            f"exact_accuracy={int(metrics['correct']) / max(1, int(metrics['samples'])):.4f} | "
+            f"CER={int(metrics['character_errors']) / max(1, int(metrics['characters'])):.4f} | "
+            f"WER={int(metrics['word_errors']) / max(1, int(metrics['words'])):.4f}"
+        )
     return (
-        val_loss_total / val_batch_count,
-        correct_predictions / validation_samples,
+        sum(
+            float(metrics["loss_total"]) / int(metrics["batches"])
+            for metrics in source_metrics
+        )
+        / len(source_metrics),
+        total_correct / max(1, total_samples),
         total_character_errors / max(1, total_characters),
         total_word_errors / max(1, total_words),
     )
@@ -440,12 +483,19 @@ def save_loss_plot(
 
 def train(args: argparse.Namespace) -> None:
     torch.manual_seed(args.seed)
-    configs = [DATASETS[args.dataset]]
-    cfg = configs[0]
-    if len(configs) > 1:
-        alphabet = IAM_ALPHABET
-    else:
-        alphabet = cfg["alphabet"]
+    dataset_names = (
+        args.dataset if isinstance(args.dataset, list) else [args.dataset]
+    )
+    if len(set(dataset_names)) != len(dataset_names):
+        raise ValueError("Dataset profiles must be unique.")
+
+    configs: list[dict[str, Any]] = []
+    for name in dataset_names:
+        if name not in DATASETS:
+            raise ValueError(f"Unknown dataset profile: {name}")
+        configs.append(DATASETS[name])
+    multiple_datasets = len(configs) > 1
+    alphabet = IAM_ALPHABET if multiple_datasets else configs[0]["alphabet"]
     char_to_id = {
         character: index + 1 for index, character in enumerate(alphabet)
     }
@@ -461,7 +511,7 @@ def train(args: argparse.Namespace) -> None:
             raise ValueError("--initialize-from cannot be used with --evaluate-only.")
         model = load_checkpoint_model(args.checkpoint, device, alphabet)
         validation_loss, validation_accuracy, cer, wer = validate(
-            model, args, device, cfg, alphabet
+            model, args, device, configs, alphabet
         )
         print(
             f"Dataset: {args.dataset} | Checkpoint: {args.checkpoint} | "
@@ -484,10 +534,10 @@ def train(args: argparse.Namespace) -> None:
     )
     training_config = {
         "dataset": args.dataset,
-        "dataset_id": [cfg["name"]],
-        "dataset_revision": cfg["revision"],
-        "train_split": cfg["train_split"],
-        "validation_split": cfg["validation_split"],
+        "dataset_id": [config["name"] for config in configs],
+        "dataset_revision": [config["revision"] for config in configs],
+        "train_split": [config["train_split"] for config in configs],
+        "validation_split": [config["validation_split"] for config in configs],
         "samples_per_epoch": args.samples,
         "validation_samples": args.val_samples,
         "batch_size": args.batch_size,
@@ -510,39 +560,45 @@ def train(args: argparse.Namespace) -> None:
 
     for epoch in range(args.epochs):
         model.train()
-        if epoch == 1 and args.initialize_from is not None:
-            dataset = normalize_dataset(cfg)
-
+        train_streams = []
+        for source_index, cfg in enumerate(configs):
+            stream = normalize_dataset(cfg)
             if args.shuffle_buffer > 1:
-                dataset = dataset.shuffle(
-                    seed=args.seed + epoch,
+                stream = stream.shuffle(
+                    seed=args.seed + epoch + source_index,
                     buffer_size=args.shuffle_buffer,
                 )
+            train_streams.append(stream)
 
-        else:
+        if multiple_datasets:
             from datasets import interleave_datasets
-            train_datasets = []
-            for source_cfg in configs:
-                dataset = normalize_dataset(source_cfg)
-                if args.shuffle_buffer > 1:
-                    dataset = dataset.shuffle(
-                        seed=args.seed + epoch,
-                        buffer_size=args.shuffle_buffer,
-                )
-                train_datasets.append(dataset)
 
-            dataset = interleave_datasets(
-                train_datasets,
-                probabilities=[0.5, 0.5],
+            train_dataset = interleave_datasets(
+                train_streams,
+                probabilities=[1 / len(train_streams)] * len(train_streams),
                 seed=args.seed + epoch,
-                stopping_strategy="all_exhausted",
+                stopping_strategy="first_exhausted",
             )
+        else:
+            train_dataset = train_streams[0]
 
         epoch_loss = 0.0
         batch_count = 0
-        train_total = progress_total(
-            args.samples, cfg.get("train_examples")
-        )
+        known_train_examples = [
+            cfg["train_examples"]
+            for cfg in configs
+            if "train_examples" in cfg
+        ]
+        if args.samples > 0:
+            train_total = args.samples
+        elif len(known_train_examples) == len(configs):
+            train_total = (
+                min(known_train_examples) * len(configs)
+                if multiple_datasets
+                else known_train_examples[0]
+            )
+        else:
+            train_total = None
         with tqdm(
             total=train_total,
             desc=f"Epoch {epoch + 1}/{args.epochs}",
@@ -550,10 +606,10 @@ def train(args: argparse.Namespace) -> None:
             miniters=progress_miniters(train_total, args.batch_size),
         ) as progress:
             for images, targets, target_lengths, image_widths in batches(
-                dataset,
+                train_dataset,
                 args.batch_size,
                 args.samples,
-                cfg["label_column"],
+                "label",
                 char_to_id,
             ):
                 images = images.to(device)
@@ -589,7 +645,7 @@ def train(args: argparse.Namespace) -> None:
             continue
 
         validation_loss, validation_accuracy, cer, wer = validate(
-            model, args, device, cfg, alphabet
+            model, args, device, configs, alphabet
         )
         validation_epochs.append(epoch + 1)
         validation_losses.append(validation_loss)
@@ -612,7 +668,10 @@ def train(args: argparse.Namespace) -> None:
                     "image_height": IMAGE_HEIGHT,
                     "hidden_size": args.hidden_size,
                     "validation_loss": validation_loss,
-                    "dataset": args.dataset,
+                    "dataset": dataset_names,
+                    "dataset_revisions": [
+                        cfg["revision"] for cfg in configs
+                    ],
                     "training_config": training_config,
                 },
                 args.checkpoint,
@@ -631,15 +690,10 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--dataset",
+        nargs="+",
         choices=DATASETS,
-        default="mjsynth",
+        default=["mjsynth"],
         help="Dataset profile: mjsynth or iam-line.",
-    )
-    parser.add_argument(
-        "--dataset2",
-        choices=DATASETS,
-        default="null",
-        help="Second dataset profile: mjsynth or iam-line.",
     )
 
     parser.add_argument("--samples", type=int, default=32, help="Rows to stream per epoch; 0 means all.")
@@ -699,7 +753,14 @@ def parse_args() -> argparse.Namespace:
         parser.error("--shuffle-buffer must be positive.")
     if args.evaluate_only and args.initialize_from is not None:
         parser.error("--initialize-from cannot be used with --evaluate-only.")
-    checkpoint_prefix = "crnn_iam" if args.dataset == "iam-line" else "crnn"
+    dataset_names = args.dataset if isinstance(args.dataset, list) else [args.dataset]
+    checkpoint_prefix = (
+        "crnn_iam"
+        if dataset_names == ["iam-line"]
+        else "crnn_mixed"
+        if len(dataset_names) > 1
+        else "crnn"
+    )
     if args.checkpoint is None:
         args.checkpoint = Path(f"{checkpoint_prefix}_checkpoint.pt")
     if args.loss_plot is None:
