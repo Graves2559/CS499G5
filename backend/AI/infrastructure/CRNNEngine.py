@@ -1,29 +1,41 @@
-""" text-line image → CNN → sequence of features across image width
-                 → BiLSTM → character scores + CTC blank
-                 → CTC decoding → text
-Important: a basic CRNN usually recognizes a cropped text line, not a whole page. Your adapter will need line detection/cropping before recognition—or a separate text-detection stage—if the input is a page image. If PDFs are supported, also decide how to rasterize their pages.
+"""CRNN adapter for recognizing one cropped text line."""
 
-For the adapter, keep the same boundary as the OCREngine protocol: accept a File and model_id, validate the bytes, and return normalized text in OCRResult. Load the model lazily, use inference mode for predictions, and keep training outside the request path. Add the engine to the dependency wiring in Container.py and its display entry to StaticModelCatalog.py.
+from __future__ import annotations
 
-For training, start with labeled line-image/transcript pairs. Resize to a consistent height while preserving aspect ratio, pad or bucket by width, and calculate CTC input lengths from the CNN’s output widths. Track character error rate (CER) and word error rate (WER) on a held-out set split by source document, rather than only reporting training loss.
-
-I haven’t changed any files; this is a suggested design that fits the existing project structure.
-
- """
-
+import os
+import pickle
 from io import BytesIO
-from typing import Any
+from pathlib import Path
 
-from CommonErrors.Errors import ExternalServiceError, ValidationError
+import torch
+from PIL import Image
+
 from AI.domain.Results import OCRResult
+from AI.infrastructure.CRNN import CRNN
+from CommonErrors.Errors import ExternalServiceError, ValidationError
 from FolderStructure_User.StorageNode import File
 
-class CRNNEngine:
-    """Personally developed CRNN adapter for text-line OCR."""
 
-    def __init__(self, model_name: str = "crnn-model"):
-        self.model_name = model_name
-        self._model: Any = None
+IMAGE_HEIGHT = 32
+BLANK_ID = 0
+
+
+class CRNNEngine:
+    """Load a trained CRNN checkpoint lazily and use it for line OCR."""
+
+    def __init__(self, checkpoint_path: str | Path | None = None):
+        configured_path = checkpoint_path or os.environ.get("CRNN_CHECKPOINT_PATH")
+        self.checkpoint_path = (
+            Path(configured_path)
+            if configured_path
+            else Path(__file__).resolve().parents[3]
+            / "crnn_iam_refined_checkpoint.pt"
+        )
+        self._device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self._model: CRNN | None = None
+        self._alphabet: str | None = None
+        self._blank_id = BLANK_ID
+        self._image_height = IMAGE_HEIGHT
 
     def extract_text(self, input_file: File, model_id: str) -> OCRResult:
         data = input_file.getData()
@@ -31,31 +43,102 @@ class CRNNEngine:
             raise ValidationError("OCR input must contain image bytes.")
 
         try:
-            from PIL import Image
-            import torch
-
             if self._model is None:
-                # Load your CRNN model here
-                self._model = self.load_model(self.model_name)
+                self._model = self.load_model()
 
-            image = Image.open(BytesIO(data)).convert("L")  # Convert to grayscale
-            # Preprocess the image for the CRNN model (resize, normalize, etc.)
-            preprocessed_image = self.preprocess_image(image)
-            with torch.no_grad():
-                text = self._model.predict(preprocessed_image)
-        except (ImportError, OSError) as error:
-            raise ExternalServiceError("CRNN is not installed or its model could not be loaded.") from error
+            with Image.open(BytesIO(data)) as source_image:
+                source_image.load()
+                image = source_image.copy()
+            image_tensor = self.preprocess_image(image).to(self._device)
+            input_length = max(1, image_tensor.shape[-1] // 4)
+
+            with torch.inference_mode():
+                logits = self._model(image_tensor)
+            text = self.ctc_decode(logits, input_length)
+        except (ImportError, OSError, pickle.UnpicklingError) as error:
+            raise ExternalServiceError(
+                "CRNN checkpoint or OCR image could not be loaded."
+            ) from error
         except (ValueError, RuntimeError) as error:
-            raise ExternalServiceError("CRNN failed to process the input file.") from error
+            raise ExternalServiceError("CRNN failed to process the input image.") from error
 
         if not text:
             raise ExternalServiceError("CRNN returned no text.")
         return OCRResult(text, model_id)
 
-    def load_model(self, model_name: str) -> Any:
-        # Implement model loading logic here
-        pass
+    def load_model(self) -> CRNN:
+        checkpoint = torch.load(
+            self.checkpoint_path,
+            map_location=self._device,
+            weights_only=True,
+        )
+        if not isinstance(checkpoint, dict):
+            raise ValueError(f"Invalid CRNN checkpoint: {self.checkpoint_path}")
 
-    def preprocess_image(self, image: Image.Image) -> Any:
-        # Implement image preprocessing logic here
-        pass
+        alphabet = checkpoint.get("alphabet")
+        hidden_size = checkpoint.get("hidden_size")
+        image_height = checkpoint.get("image_height")
+        blank_id = checkpoint.get("blank_id")
+        state_dict = checkpoint.get("model_state_dict")
+        if not isinstance(alphabet, str) or not alphabet or len(set(alphabet)) != len(alphabet):
+            raise ValueError("CRNN checkpoint contains an invalid alphabet.")
+        if not isinstance(hidden_size, int) or hidden_size < 1:
+            raise ValueError("CRNN checkpoint contains an invalid hidden_size.")
+        if image_height != IMAGE_HEIGHT:
+            raise ValueError(
+                f"CRNN checkpoint image height must be {IMAGE_HEIGHT} pixels."
+            )
+        if blank_id != BLANK_ID:
+            raise ValueError(f"CRNN checkpoint blank_id must be {BLANK_ID}.")
+        if not isinstance(state_dict, dict):
+            raise ValueError("CRNN checkpoint does not contain model weights.")
+
+        model = CRNN(
+            num_classes=len(alphabet) + 1,
+            hidden_size=hidden_size,
+        ).to(self._device)
+        model.load_state_dict(state_dict)
+        model.eval()
+
+        self._alphabet = alphabet
+        self._blank_id = blank_id
+        self._image_height = image_height
+        return model
+
+    def preprocess_image(self, image: Image.Image) -> torch.Tensor:
+        if image.width < 1 or image.height < 1:
+            raise ValidationError("Input image has invalid dimensions.")
+        image = image.convert("L")
+        width = max(
+            4,
+            round(image.width * self._image_height / image.height),
+        )
+        image = image.resize(
+            (width, self._image_height),
+            Image.Resampling.BILINEAR,
+        )
+        pixels = torch.frombuffer(bytearray(image.tobytes()), dtype=torch.uint8)
+        return (
+            pixels.reshape(self._image_height, width)
+            .to(torch.float32)
+            .div_(255)
+            .unsqueeze(0)
+            .unsqueeze(0)
+        )
+
+    def ctc_decode(self, logits: torch.Tensor, input_length: int) -> str:
+        if self._alphabet is None:
+            raise RuntimeError("CRNN alphabet is not loaded.")
+        if logits.ndim != 3 or logits.shape[1] != 1:
+            raise ValueError("CRNN logits must have shape [time, 1, classes].")
+
+        token_ids = logits[:input_length, 0].argmax(dim=1).cpu().tolist()
+        decoded: list[str] = []
+        previous_id = self._blank_id
+        for token_id in token_ids:
+            if token_id != self._blank_id and token_id != previous_id:
+                if token_id > len(self._alphabet):
+                    raise ValueError("CRNN predicted a class outside its alphabet.")
+                decoded.append(self._alphabet[token_id - 1])
+            previous_id = token_id
+        return "".join(decoded)

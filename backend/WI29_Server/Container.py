@@ -15,6 +15,7 @@ from AI.application.OCRService import OCRService
 from AI.infrastructure.OllamaEngine import OllamaEngine
 from AI.infrastructure.OCRModelRouter import OCRModelRouter
 from AI.infrastructure.RapidOCREngine import RapidOCREngine
+from AI.infrastructure.CRNNEngine import CRNNEngine
 from AI.infrastructure.StaticModelCatalog import StaticModelCatalog
 from AI.infrastructure.TrOCREngine import TrOCREngine
 from UserLogin.application.UserManager import UserManager
@@ -80,6 +81,8 @@ def buildContainer(settings: Optional[Settings] = None) -> Container:
         OCRService(OCRModelRouter({
             "rapidocr-standard": RapidOCREngine(),
             "trocr-handwritten": TrOCREngine(),
+            "CRNN": CRNNEngine(),
+            "default": RapidOCREngine(),  # fallback if the frontend sends an unknown model ID
         })),
         LLMService(OllamaEngine()),
     )

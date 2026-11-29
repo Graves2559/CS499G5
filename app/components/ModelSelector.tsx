@@ -8,7 +8,7 @@ type ModelSelectorProps = {
 
 export default function ModelSelector({ models, selectedModel, onSelect }: ModelSelectorProps) {
   const summarizers = models.filter(model => model.kind === "summarizer");
-
+  const ocrs = models.filter(model => model.kind === "ocr");
   return <section aria-label="Summary model">
     <p className="muted-copy">Summary model</p>
     <div className="model-buttons">

@@ -104,3 +104,27 @@ Summarize the following text. Keep important facts and do not invent information
 
 Custom prompt input is not required for the current MVP and is not exposed by
 the frontend yet.
+
+## Reproducible CRNN fine-tuning
+
+From the repository root, this command repeats the IAM-line refinement run. It
+starts from the existing IAM checkpoint, uses all IAM train and validation
+rows, and saves the best validation checkpoint separately:
+
+```powershell
+python backend\tests\trainCRNN.py --dataset iam-line --initialize-from crnn_iam_checkpoint.pt --samples 0 --val-samples 0 --epochs 5 --learning-rate 1e-4 --seed 7 --batch-size 8 --shuffle-buffer 10000 --validation-frequency 1 --checkpoint crnn_iam_refined_checkpoint.pt --loss-plot crnn_iam_refined_loss.png
+```
+
+The trainer pins the Hugging Face dataset revisions and stores the run settings,
+runtime versions, and source-checkpoint SHA-256 in each newly saved checkpoint.
+It keeps the checkpoint with the lowest validation loss; the test split is not
+used during training or checkpoint selection. Evaluate a selected checkpoint
+on the full IAM validation split with:
+
+```powershell
+python backend\tests\trainCRNN.py --dataset iam-line --evaluate-only --checkpoint crnn_iam_refined_checkpoint.pt --val-samples 0
+```
+
+At inference, `CRNNEngine` loads the checkpoint lazily from
+`CRNN_CHECKPOINT_PATH`; if unset, it looks for
+`crnn_iam_refined_checkpoint.pt` in the repository root.

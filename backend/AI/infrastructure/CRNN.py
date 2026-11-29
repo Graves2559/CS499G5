@@ -10,8 +10,10 @@ from torch import Tensor, nn
 
 
 class CRNN(nn.Module):
-    def __init__(self, num_classes: int, hidden_size: int = 256) -> None:
+    def __init__(self, num_classes: int, hidden_size: int = 256, model_name: str = "CRNN") -> None:
         super().__init__()
+        self.model_name = model_name
+        self.model_alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
         cnn_out_channels = 256
         # Define a CNN that extracts features from the input image.
         self.cnn = nn.Sequential(
