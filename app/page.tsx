@@ -10,6 +10,9 @@ import InputPanel from "./components/InputPanel";
 import OutputPanel from "./components/OutputPanel";
 import AuthModal from "./components/AuthModal";
 import SettingsModal from "./components/SettingsModal";
+import { useChats } from "./application/useChats";
+import { titleFor, type ChatSession } from "./domain/chats";
+import ChatSidebar from "./components/ChatSidebar";
 
 export default function Home() {
   const [input, setInput] = useState<InputType>("Image");
@@ -34,6 +37,18 @@ export default function Home() {
   const auth = useAuth(api);
   const files = useFiles(api, !!auth.user, setError);
 
+  // Chat Histroy - MG
+  const chats = useChats(api, !!auth.user, setError);
+  // Snap shot bundles everything in the chat so nothing is lost when proceeding to a new chat - MG
+  const snapshot = (): ChatSession => ({ input, outputType, text, summary, imageFile, pdfFile, outputImage, outputPdf, status });
+  // Place a saved chat on the screen - MG
+  function showSession(session: ChatSession | null) {
+    if (!session) return;
+    setInput(session.input); setOutputType(session.outputType); setText(session.text); setSummary(session.summary);
+    setImageFile(session.imageFile); setPdfFile(session.pdfFile);
+    setOutputImage(session.outputImage); setOutputPdf(session.outputPdf); setStatus(session.status);
+    setError(""); setWord("");
+  }
   useEffect(() => {
     if (!auth.redirectError) return;
     setAuthMode("signin"); setAuthNotice(auth.redirectError); dialog.current?.showModal();
@@ -46,6 +61,7 @@ export default function Home() {
     // Clear what the previous user had on screen
     setText(""); setSummary(""); setImageFile(null); setPdfFile(null); setOutputImage(null); setOutputPdf(null);
     setStatus(""); setError("");
+    showSession(chats.reset());
   }
 
   const activeFile = input === "PDF" ? pdfFile : imageFile;
@@ -72,6 +88,9 @@ export default function Home() {
       setOutputPdf(pdfFile); setStatus("PDF ready. Select PDF in Output to view or download it.");
     }
     setWord("");
+    // Save the run - MG
+    const after: ChatSession = { ...snapshot(), summary: input === "Texts" ? text : summary, outputImage: input === "Image" ? imageFile : outputImage, outputPdf: input === "PDF" ? pdfFile : outputPdf };
+    chats.commit(after, titleFor(after));
   }
 
   return <div className="app-shell" style={{ "--background": preferences.background } as CSSProperties}>
@@ -85,6 +104,11 @@ export default function Home() {
       <aside className="sidebar" aria-label="Recent chats">
         <div className="sidebar-heading"><h2>Recent</h2><button className="pill"><Plus size={13} />New chat</button></div>
       </aside>
+      {/* Chat side bar*/}
+      <ChatSidebar chats={chats.chats} activeId={chats.activeId}
+        onNew={() => showSession(chats.create(snapshot()))}
+        onSelect={async id => showSession(await chats.select(id, snapshot()))}
+        onDelete={id => showSession(chats.remove(id, snapshot()))} />
       <main className="panels">
         <InputPanel
           input={input}
