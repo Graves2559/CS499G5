@@ -3,7 +3,7 @@ test_security.py
 
 Use cases for a user's encryption: encrypting/decrypting content, rotating the symmetric key, and resetting
 it when the passphrase is lost (RQ4's email-confirmation gate + the 3 HelpDesk cases). Run against the real
-AesGcmCypher (fast, deterministic, pure) and the real InMemoryResetConfirmations, with only KeyRecordRepository
+Cypher (fast, deterministic, pure) and the real InMemoryResetConfirmations, with only KeyRecordRepository
 faked (it needs a real database in production) -- the same pattern as the rest of this test suite.
 '''
 import pytest
@@ -11,9 +11,11 @@ import pytest
 from CommonErrors.Errors import CorruptedDataError, NotFoundError, ValidationError
 from Fakes import FakeKeyRecords
 from Security.application.EncryptionManager import EncryptionManager
+from Security.application.HelpDesk import HelpDesk
 from Security.application.KeyManager import KeyManager
+from Security.domain.EncryptedFile import EncryptedFile
 from Security.domain.KeyRecord import KeyStatus
-from Security.infrastructure.AesGcmCypher import AesGcmCypher
+from Security.infrastructure.Cypher import Cypher
 from Security.infrastructure.InMemoryResetConfirmations import InMemoryResetConfirmations
 
 ALICE = "alice"
@@ -23,7 +25,7 @@ OTHER_PASSPHRASE = "a different passphrase"
 
 @pytest.fixture
 def cypher():
-    return AesGcmCypher()
+    return Cypher()
 
 
 @pytest.fixture
@@ -119,6 +121,34 @@ def test_key_manager_recovery_code_missing_raises(cypher):
     record = km.generateKeyRecord(ALICE, PASSPHRASE)
     with pytest.raises(CorruptedDataError, match="No recovery code"):
         km.unwrapWithRecoveryCode(record, "anything")
+
+
+# ---- HelpDesk: the 3 reset cases, independent of persistence ----------------------------------------------------
+
+def test_help_desk_change_passphrase_keeps_the_same_data_key(cypher):
+    km = KeyManager(cypher)
+    helpDesk = HelpDesk(km)
+    record = km.generateKeyRecord(ALICE, PASSPHRASE)
+    dataKeyBefore = km.unwrapWithPassphrase(record, PASSPHRASE)
+    helpDesk.changePassphrase(record, PASSPHRASE, OTHER_PASSPHRASE)
+    assert km.unwrapWithPassphrase(record, OTHER_PASSPHRASE) == dataKeyBefore
+
+
+def test_help_desk_wipe_and_reprovision_returns_a_key_and_a_recovery_code(cypher):
+    helpDesk = HelpDesk(KeyManager(cypher))
+    newRecord, recoveryCode = helpDesk.wipeAndReprovision(ALICE, PASSPHRASE)
+    assert newRecord.version == 1 and recoveryCode
+    assert helpDesk.keyManager.unwrapWithRecoveryCode(newRecord, recoveryCode) == \
+        helpDesk.keyManager.unwrapWithPassphrase(newRecord, PASSPHRASE)
+
+
+# ---- EncryptedFile: unpacks like (keyVersion, ciphertext) --------------------------------------------------------
+
+def test_encrypted_file_unpacks_like_a_plain_tuple():
+    encrypted = EncryptedFile(3, b"ciphertext-bytes")
+    keyVersion, ciphertext = encrypted
+    assert (keyVersion, ciphertext) == (3, b"ciphertext-bytes")
+    assert encrypted.keyVersion == 3 and encrypted.ciphertext == b"ciphertext-bytes"
 
 
 # ---- EncryptionManager: content encryption --------------------------------------------------------------------

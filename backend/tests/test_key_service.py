@@ -10,7 +10,7 @@ import pytest
 from CommonErrors.Errors import CorruptedDataError, UnauthorizedError, ValidationError
 from Fakes import FakeHasher, FakeKeyRecords, FakeUsers
 from Security.application.EncryptionManager import EncryptionManager
-from Security.infrastructure.AesGcmCypher import AesGcmCypher
+from Security.infrastructure.Cypher import Cypher
 from Security.infrastructure.InMemoryResetConfirmations import InMemoryResetConfirmations
 from UserLogin.application.UserManager import UserManager
 from WI29_Server.application.KeyService import KeyService
@@ -27,7 +27,7 @@ def accounts():
 
 @pytest.fixture
 def vault():
-    return EncryptionManager(FakeKeyRecords(), AesGcmCypher(), InMemoryResetConfirmations())
+    return EncryptionManager(FakeKeyRecords(), Cypher(), InMemoryResetConfirmations())
 
 
 @pytest.fixture

@@ -1,5 +1,5 @@
 '''
-AesGcmCypher.py
+Cypher.py
 
 Implements the Cypher port: AES-256-GCM for encryption, Argon2id for deriving a wrapping key from a
 passphrase/recovery code. Mirrors the reference journaling program's Transformer/Cypher.py.
@@ -23,7 +23,7 @@ _ARGON2_MEMORY_COST = 65536  # 64 MiB, in KiB
 _ARGON2_PARALLELISM = 4
 
 
-class AesGcmCypher:
+class Cypher:
     # Encrypts: generates a fresh nonce, runs AES-GCM, and returns nonce + ciphertext + tag concatenated so
     # decrypt() only needs the key (and the same `aad`) to reverse it.
     def encrypt(self, plaintext: bytes, key: bytes, aad: bytes = None) -> bytes:

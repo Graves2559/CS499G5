@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from CommonErrors.Errors import ConflictError, UnauthorizedError, ValidationError
-from Fakes import FakeHasher, FakeUsers
+from Fakes import FakeEmailSender, FakeHasher, FakeSmsSender, FakeUsers
 from UserLogin.application.UserManager import UserManager
 from UserLogin.domain.User import User
 
@@ -21,8 +21,18 @@ def hasher():
 
 
 @pytest.fixture
-def manager(users, hasher):
-    return UserManager(users, hasher)
+def emailSender():
+    return FakeEmailSender()
+
+
+@pytest.fixture
+def smsSender():
+    return FakeSmsSender()
+
+
+@pytest.fixture
+def manager(users, hasher, emailSender, smsSender):
+    return UserManager(users, hasher, emailSender=emailSender, smsSender=smsSender)
 
 
 def test_register_stores_the_account_with_a_password_hash(manager, users):
@@ -161,3 +171,96 @@ def test_setup_security_questions_replaces_the_previous_set(manager):
     manager.setupSecurityQuestions(user, {"First pet?": "Rex"})
     manager.setupSecurityQuestions(user, {"Favorite color?": "Blue"})
     assert list(user.getSecurityQuestions().keys()) == ["Favorite color?"]
+
+
+# ---- RQ1/RQ7: binding an email actually emails the code ---------------------------------------------------
+
+def test_requesting_email_verification_sends_the_code_by_email(manager, emailSender):
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    code = manager.requestEmailVerification(user, "alice@gmail.com")
+    assert len(emailSender.sent) == 1
+    to, subject, body = emailSender.sent[0]
+    assert to == "alice@gmail.com" and code in body
+
+
+def test_no_email_is_sent_without_an_email_sender_configured(users, hasher):
+    manager = UserManager(users, hasher)  # no emailSender/smsSender configured
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    code = manager.requestEmailVerification(user, "alice@gmail.com")
+    manager.verifyEmail(user, code)
+    assert user.getEmail() == "alice@gmail.com"
+
+
+# ---- RQ6/RQ14: binding a phone (always optional) is texted the code ----------------------------------------
+
+def test_first_phone_number_is_bound_immediately_and_texted(manager, smsSender):
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    assert user.getPhone() is None  # optional: never required
+    code = manager.requestPhoneVerification(user, "+1 555-123-4567")
+    assert len(smsSender.sent) == 1
+    to, body = smsSender.sent[0]
+    assert to == "+15551234567" and code in body
+    manager.verifyPhone(user, code)
+    assert user.getPhone() == "+15551234567"
+
+
+def test_a_second_phone_number_is_scheduled_not_bound_immediately(manager):
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    manager.verifyPhone(user, manager.requestPhoneVerification(user, "+15551234567", now=now), now=now)
+    later = now + timedelta(minutes=2)
+    code = manager.requestPhoneVerification(user, "+15559876543", now=later)
+    manager.verifyPhone(user, code, probationWeeks=2, now=later)
+    assert user.getPhone(now=later) == "+15551234567"  # unchanged until the probation period elapses
+    assert user.getScheduledPhone() == "+15559876543"
+    assert user.getScheduledPhoneEffectiveAt() is not None
+
+
+def test_cannot_bind_a_phone_number_already_used_by_another_account(manager):
+    bob = manager.registerUser("bob", "bob@example.com", STRONG)
+    manager.verifyPhone(bob, manager.requestPhoneVerification(bob, "+15551234567"))
+    alice = manager.registerUser("alice", "alice@example.com", STRONG)
+    with pytest.raises(ConflictError):
+        manager.requestPhoneVerification(alice, "+15551234567")
+
+
+def test_invalid_probation_weeks_is_rejected(manager):
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    manager.verifyPhone(user, manager.requestPhoneVerification(user, "+15551234567", now=now), now=now)
+    later = now + timedelta(minutes=2)
+    code = manager.requestPhoneVerification(user, "+15559876543", now=later)
+    with pytest.raises(ValidationError, match="probation period"):
+        manager.verifyPhone(user, code, probationWeeks=3, now=later)
+
+
+def test_invalid_phone_number_is_rejected(manager):
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    with pytest.raises(ValidationError, match="valid phone"):
+        manager.requestPhoneVerification(user, "not-a-phone")
+
+
+def test_account_cannot_be_held_without_a_bound_phone(manager):
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    assert not user.canBePlacedOnHold()
+    manager.verifyPhone(user, manager.requestPhoneVerification(user, "+15551234567"))
+    assert user.canBePlacedOnHold()
+
+
+# ---- RQ10 Case A: a due scheduled phone replacement is applied (and persisted) on load ----------------------
+
+def test_scheduled_phone_replacement_is_applied_once_its_probation_period_is_due(manager, users):
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    manager.verifyPhone(user, manager.requestPhoneVerification(user, "+15551234567", now=start), now=start)
+
+    # Schedule the replacement well in the past (relative to the real clock) so its 2-week probation is
+    # already over -- getUser() (which uses the real clock) should then apply it.
+    scheduledAt = start + timedelta(minutes=2)
+    code = manager.requestPhoneVerification(user, "+15559876543", now=scheduledAt)
+    manager.verifyPhone(user, code, probationWeeks=2, now=scheduledAt)
+    assert user.getScheduledPhone() == "+15559876543"
+
+    reloaded = manager.getUser("alice")
+    assert reloaded.getPhone() == "+15559876543"
+    assert reloaded.getScheduledPhone() is None

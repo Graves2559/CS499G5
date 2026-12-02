@@ -1,5 +1,5 @@
 -- 04-journal-db-schema.sql
--- Schema for JournalEntryDatabaseAdapter (backend/Security/Database.py).
+-- Schema for PostgresFileIndex (backend/Database/PostgresFileIndex.py).
 -- Mirrors EncryptedFile.py/File.py (StorageNode.py) fields: plaintext
 -- metadata (name, entry_type, entry_num, is_favorite, date_modified) is kept
 -- outside the ciphertext so the storage tree can sort/display entries

@@ -24,6 +24,13 @@ services:
       # The single login for now (stored hashed in the database). Change in .env; remove the user's row to re-seed.
       ADMIN_USERNAME: ${ADMIN_USERNAME:-adminUsername}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-password}
+      # SMTP (RQ1/RQ3/RQ4 verification/confirmation emails). Empty SMTP_HOST logs codes to the console instead.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS:-no-reply@example.com}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
     depends_on:
       postgres:
         condition: service_healthy

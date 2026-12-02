@@ -25,6 +25,22 @@ class FakeHasher:
         return digest == b"hash:" + password.encode()
 
 
+class FakeEmailSender:
+    def __init__(self):
+        self.sent: List[Tuple[str, str, str]] = []  # (to, subject, body)
+
+    def send(self, to, subject, body):
+        self.sent.append((to, subject, body))
+
+
+class FakeSmsSender:
+    def __init__(self):
+        self.sent: List[Tuple[str, str]] = []  # (to, body)
+
+    def send(self, to, body):
+        self.sent.append((to, body))
+
+
 class FakeUsers:
     def __init__(self):
         self.users: Dict[str, User] = {}
@@ -35,20 +51,33 @@ class FakeUsers:
     def findUsername(self, identifier):
         key = identifier.lower()
         for user in self.users.values():
-            if (user.getEmail().lower() if "@" in key else user.getUsername().lower()) == key:
+            if "@" in key:
+                candidate = user.getEmail().lower()
+            elif key.lstrip("+").isdigit():
+                candidate = (user.phone or "").lower()
+            else:
+                candidate = user.getUsername().lower()
+            if candidate and candidate == key:
                 return user.getUsername()
         return None
 
     def add(self, user):
-        if self.findUsername(user.getUsername()) or self.findUsername(user.getEmail()):
-            raise ConflictError("That username or email is already in use.")
+        if self.findUsername(user.getUsername()) or self.findUsername(user.getEmail()) or \
+                (user.phone and self.findUsername(user.phone)):
+            raise ConflictError("That username, email or phone number is already in use.")
         self.users[user.getUsername()] = user
 
-    def update(self, username, email=None, encryptChoice=None):
+    def update(self, username, email=None, phone=None, encryptChoice=None):
         pass
 
     def replaceSecurityQuestions(self, username, questions):
         pass  # the User object already holds the hashes in memory; no separate persistence layer here
+
+    def schedulePhoneChange(self, username, phone, effectiveAt):
+        pass  # the User object already holds the schedule in memory; no separate persistence layer here
+
+    def applyScheduledPhone(self, username, phone):
+        pass  # ditto -- User.getPhone()/getUser() already applied it in memory
 
     def updatePassword(self, user):
         self.users[user.getUsername()] = user

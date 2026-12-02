@@ -64,6 +64,20 @@ class AuthService:
     def setEncryptChoice(self, user: Account, encryptChoice: bool):
         self.accounts.setEncryptChoice(user, encryptChoice)
 
+    # ===================== RQ1/RQ7: binding an email =====================
+    def requestEmailVerification(self, user: Account, email: str) -> str:
+        return self.accounts.requestEmailVerification(user, email)
+
+    def verifyEmail(self, user: Account, code: str):
+        self.accounts.verifyEmail(user, code)
+
+    # ===================== RQ6/RQ10/RQ14: binding/replacing a phone =====================
+    def requestPhoneVerification(self, user: Account, phone: str) -> str:
+        return self.accounts.requestPhoneVerification(user, phone)
+
+    def verifyPhone(self, user: Account, code: str, probationWeeks: int = 2):
+        self.accounts.verifyPhone(user, code, probationWeeks)
+
     def _startSession(self, username: str) -> str:
         if self.onSignedIn:
             self.onSignedIn(username)

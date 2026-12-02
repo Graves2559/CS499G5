@@ -1,5 +1,5 @@
 -- 01-create-databases.sql
--- Creates one database per DatabaseAdapter subclass in backend/Security/Database.py.
+-- Creates one database per adapter class in backend/Database/.
 -- Each adapter connects with its own connectionString, so these are kept as
 -- separate databases (not just schemas) within the same Postgres instance --
 -- consistent with the adapters never needing to JOIN across each other.

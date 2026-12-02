@@ -64,3 +64,20 @@ class WipeAndReprovisionBody(BaseModel):
 
 class RotateKeyBody(BaseModel):
     symmetricKey: str = Field(max_length=500)
+
+
+class RequestEmailVerificationBody(BaseModel):
+    email: str = Field(max_length=200)
+
+
+class VerifyCodeBody(BaseModel):
+    code: str = Field(max_length=10)
+
+
+class RequestPhoneVerificationBody(BaseModel):
+    phone: str = Field(max_length=20)
+
+
+class VerifyPhoneBody(BaseModel):
+    code: str = Field(max_length=10)
+    probationWeeks: int = 2

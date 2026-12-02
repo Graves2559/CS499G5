@@ -16,6 +16,7 @@ from fastapi import FastAPI, Response
 from fastapi.staticfiles import StaticFiles
 
 from WI29_Server.Container import Container, buildContainer
+from WI29_Server.interface.AccountRoutes import buildAccountRouter
 from WI29_Server.interface.AuthRoutes import buildAuthRouter
 from WI29_Server.interface.ErrorHandlers import registerErrorHandlers
 from WI29_Server.interface.FileRoutes import buildFileRouter
@@ -52,7 +53,8 @@ class HttpAPI(FastAPI):
         c = self.container
         self.include_router(buildAuthRouter(c.auth, c.settings.sessionSeconds))
         self.include_router(buildFileRouter(c.auth, c.files))
-        self.include_router(buildKeyRouter(c.auth, c.keys, c.files))
+        self.include_router(buildKeyRouter(c.auth, c.keys, c.files, c.emailSender))
+        self.include_router(buildAccountRouter(c.auth))
 
         # Static files (frontend) binded to the root/public URL (provided by the Tunneling service)
         # CONNECTS "app" folder to the backend
