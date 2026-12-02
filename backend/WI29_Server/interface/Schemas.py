@@ -28,6 +28,16 @@ class ResendCodeBody(BaseModel):
     username: str = Field(max_length=64)
 
 
+class PasswordResetRequestBody(BaseModel):
+    identifier: str = Field(max_length=200)  # username or email
+
+
+class PasswordResetConfirmBody(BaseModel):
+    identifier: str = Field(max_length=200)
+    code: str = Field(max_length=10)
+    newPassword: str = Field(max_length=200)
+
+
 class FolderBody(BaseModel):
     id: str
     parentId: Optional[str] = None

@@ -82,10 +82,15 @@ class User:
     def requestEmailVerification(self, email: str, now: Optional[datetime] = None) -> str:
         return self._emailVerification.issue(email, now)
 
+    # Confirms the pending code without rebinding the email (RQ3's password reset needs confirmation of
+    # control over the bound email, but is not changing it). Raises ValidationError on a wrong/expired code.
+    def verifyPendingCode(self, code: str, now: Optional[datetime] = None) -> str:
+        return self._emailVerification.verify(code, now)
+
     # Binds the pending email when `code` is correct. Raises ValidationError when the code is wrong, expired,
     # or there is nothing to verify; the pending email is dropped once it expires or the guesses run out.
     def verifyEmail(self, code: str, now: Optional[datetime] = None) -> str:
-        self.email = self._emailVerification.verify(code, now)
+        self.email = self.verifyPendingCode(code, now)
         return self.email
 
     def getEncryptChoice(self) -> bool:

@@ -85,6 +85,25 @@ class AuthService:
         self.emailSender.send(email, "Your verification code",
                               f"Your verification code is {code}. It expires in 10 minutes.")
 
+    # RQ3: emails a reset code to the account's bound email, if `identifier` (username or email) matches one.
+    # Deliberately silent (no error, no distinguishable timing-independent signal) when it does not, so this
+    # cannot be used to find out which usernames/emails have accounts.
+    def requestPasswordReset(self, identifier: str):
+        found = self.accounts.requestPasswordReset(identifier.strip())
+        if found is None:
+            return
+        user, code = found
+        self.emailSender.send(user.getEmail(), "Your password reset code",
+                              f"Your password reset code is {code}. It expires in 10 minutes. "
+                              "If you did not request this, you can ignore this email.")
+
+    # RQ3: confirms the code and sets newPassword, then logs out every session on the account -- a
+    # successful reset means nobody (including whoever had been signed in, if the account was compromised)
+    # stays signed in under the old credentials.
+    def resetPassword(self, identifier: str, code: str, newPassword: str):
+        username = self.accounts.resetPassword(identifier.strip(), code, newPassword)
+        self.sessions.deleteAllForUser(username)
+
     def username(self, token: Optional[str]) -> Optional[str]:
         return self.sessions.username(token)
 

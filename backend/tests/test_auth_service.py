@@ -177,3 +177,44 @@ def test_a_failed_login_does_not_run_the_hook(clock):
     with pytest.raises(UnauthorizedError):
         svc.login("nobody", "x")
     assert seen == []
+
+
+NEW_STRONG = "N3w#Strong1"
+
+
+def test_password_reset_changes_the_password_and_logs_out_every_session(auth, clock):
+    registerAndVerify(auth, "alice", "alice@example.com", STRONG)
+    stillSignedIn = auth.login("alice", STRONG)
+
+    clock.now += 61  # past the RQ7 cooldown shared with the registration code just issued
+    auth.requestPasswordReset("alice@example.com")  # identifier can be the email, not just the username
+    code = _codeSentTo(auth.emailSender, "alice@example.com")
+    auth.resetPassword("alice", code, NEW_STRONG)
+
+    assert auth.username(stillSignedIn) is None  # RQ3: every session is logged out, not just a new one
+    with pytest.raises(UnauthorizedError):
+        auth.login("alice", STRONG)  # the old password no longer works
+    assert auth.username(auth.login("alice", NEW_STRONG)) == "alice"
+
+
+def test_password_reset_with_wrong_code_does_not_change_the_password(auth, clock):
+    registerAndVerify(auth, "alice", "alice@example.com", STRONG)
+    clock.now += 61
+    auth.requestPasswordReset("alice")
+    code = _codeSentTo(auth.emailSender, "alice@example.com")
+    wrong = "000000" if code != "000000" else "111111"
+    with pytest.raises(Exception, match="Wrong verification code"):
+        auth.resetPassword("alice", wrong, NEW_STRONG)
+    with pytest.raises(UnauthorizedError):
+        auth.login("alice", NEW_STRONG)
+    assert auth.username(auth.login("alice", STRONG)) == "alice"
+
+
+def test_password_reset_request_for_an_unknown_account_sends_nothing_and_does_not_raise(auth):
+    auth.requestPasswordReset("nobody@example.com")  # no exception, and nothing to assert was sent
+    assert auth.emailSender.sent == []
+
+
+def test_password_reset_confirm_for_an_unknown_account_fails_like_a_wrong_code(auth):
+    with pytest.raises(Exception, match="Wrong verification code"):
+        auth.resetPassword("nobody", "123456", NEW_STRONG)

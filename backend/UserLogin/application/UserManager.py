@@ -82,6 +82,37 @@ class UserManager:
         user.setPasswordHash(*self.hasher.hash(newPassword))
         self.users.updatePassword(user)
 
+    # RQ3: looks up `identifier` (username or email) and, if it matches an account, issues a code to its
+    # bound email and returns (user, code) for the caller to actually send; returns None otherwise so the
+    # caller can stay silent about whether the account exists. Reuses the same VerificationCode slot as RQ1
+    # (both ultimately confirm control of the bound email), so RQ7's cooldown/lockout apply across either.
+    def requestPasswordReset(self, identifier: str) -> Optional[tuple]:
+        username = self.users.findUsername(identifier.strip())
+        user = self.users.get(username) if username else None
+        if user is None:
+            return None
+        code = user.requestEmailVerification(user.getEmail(), now=self.clock())
+        self.users.syncPendingVerification(user)
+        return user, code
+
+    # RQ3: verifies the code and sets newPassword -- no current password needed, since this is specifically
+    # the "I forgot my password" flow. Returns the username so the caller can log every session out. Raises
+    # ValidationError on a wrong/expired code, or (the same message, to stay as non-enumerable as login) when
+    # identifier does not match any account.
+    def resetPassword(self, identifier: str, code: str, newPassword: str) -> str:
+        username = self.users.findUsername(identifier.strip())
+        user = self.users.get(username) if username else None
+        if user is None:
+            raise ValidationError("Wrong verification code.")
+        try:
+            user.verifyPendingCode(code, now=self.clock())
+        finally:
+            self.users.syncPendingVerification(user)
+        requireStrongPassword(newPassword)
+        user.setPasswordHash(*self.hasher.hash(newPassword))
+        self.users.updatePassword(user)
+        return user.getUsername()
+
     def editUserEmail(self, user: User, newEmail: str):
         if not newEmail:
             raise ValidationError("Email is required.")

@@ -46,6 +46,18 @@ class Accounts(Protocol):
 
     def verifySecurityAnswers(self, user: Account, candidateAnswers: dict) -> bool: ...
 
+    # RQ3: looks up the account by username or email and emails it a reset code (via Optional[tuple] rather
+    # than raising, so AuthService can stay silent about whether the identifier matched an account). Returns
+    # None if it didn't.
+    def requestPasswordReset(self, identifier: str) -> Optional[Tuple[Account, str]]: ...
+
+    # RQ3: verifies the code and sets newPassword -- no current password needed, since this is specifically
+    # the "I forgot my password" flow. Returns the username, so the caller can log every session out (RQ3:
+    # a successful reset logs out everyone on the account). Raises ValidationError on a wrong/expired code,
+    # or when identifier does not match an account (the same message either way -- RQ3 does not say accounts
+    # must be enumerable, so this stays as silent about it as login already is).
+    def resetPassword(self, identifier: str, code: str, newPassword: str) -> str: ...
+
 
 class EmailSender(Protocol):
     '''Sends a single plain-text email. Implemented by ConsoleEmailSender (dev: prints instead of sending) and
@@ -105,6 +117,9 @@ class SessionStore(Protocol):
     def username(self, token: Optional[str]) -> Optional[str]: ...
 
     def delete(self, token: Optional[str]) -> None: ...
+
+    # RQ3: a password reset logs out every session for this account, not just the one making the request.
+    def deleteAllForUser(self, username: str) -> None: ...
 
 
 class AttemptLimiter(Protocol):
