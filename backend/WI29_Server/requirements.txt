@@ -15,5 +15,6 @@ ollama
 rapidocr
 onnxruntime
 Pillow
+PyMuPDF
 transformers
 torch

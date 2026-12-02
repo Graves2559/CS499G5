@@ -11,10 +11,10 @@ class StaticModelCatalog:
         # once the actual Ollama/OCR adapters are implemented.
         self._models = tuple(models or (
             ModelInfo("llama3.1:8b", "Llama 3.1 8B", "summarizer", True),
-            ModelInfo("mistral:7b", "Mistral 7B", "summarizer", False),
-            ModelInfo("rapidocr-standard", "Standard font OCR", "ocr", True),
-            ModelInfo("trocr-handwritten", "Handwriting recognition", "ocr", True),
-            ModelInfo("CRNN", "CRNN", "ocr", True),
+            ModelInfo("qwen2.5:7b", "Qwen 2.5 7B", "summarizer", True),
+            ModelInfo("rapidocr-standard", "RapidOCR", "ocr", True),
+            ModelInfo("trocr-handwritten", "TrOCR", "ocr", False),
+            ModelInfo("CRNN", "CRNN", "ocr", False),
         ))
 
     def list_models(self) -> Sequence[ModelInfo]:

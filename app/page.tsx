@@ -10,18 +10,17 @@ import InputPanel from "./components/InputPanel";
 import OutputPanel from "./components/OutputPanel";
 import AuthModal from "./components/AuthModal";
 import SettingsModal from "./components/SettingsModal";
-import ModelSelector from "./components/ModelSelector";
 
 export default function Home() {
   const [input, setInput] = useState<InputType>("Image");
-  const [outputType, setOutputType] = useState<OutputType>("Summary");
+  const [outputType, setOutputType] = useState<OutputType>("Text");
   const [text, setText] = useState("");
+  const [ocrText, setOcrText] = useState("");
   const [summary, setSummary] = useState("");
   const [models, setModels] = useState<AIModel[]>([]);
   const [selectedModel, setSelectedModel] = useState("");
+  const [selectedOcrModel, setSelectedOcrModel] = useState("");
   const [processingOptions, setProcessingOptions] = useState<ProcessingOptions>({
-    ocr: true,
-    llm: true,
     volume: 100,
     pdf: false,
     prompt: "",
@@ -49,6 +48,7 @@ export default function Home() {
     api.listModels().then(availableModels => {
       setModels(availableModels);
       setSelectedModel(availableModels.find(model => model.available && model.kind === "summarizer")?.id ?? "");
+      setSelectedOcrModel(availableModels.find(model => model.available && model.kind === "ocr")?.id ?? "");
     }).catch(() => setError("AI models could not be loaded."));
   }, []);
 
@@ -59,12 +59,12 @@ export default function Home() {
   async function signOut() {
     await auth.signOut();
     // Clear what the previous user had on screen
-    setText(""); setSummary(""); setImageFile(null); setPdfFile(null); setOutputImage(null); setOutputPdf(null);
+    setText(""); setOcrText(""); setSummary(""); setImageFile(null); setPdfFile(null); setOutputImage(null); setOutputPdf(null);
     setStatus(""); setError("");
   }
 
   const activeFile = input === "PDF" ? pdfFile : imageFile;
-  const canRun = (input === "Texts" || !!activeFile) && !processing;
+  const canRun = (input === "Texts" ? !!text.trim() : !!activeFile) && !processing;
 
   function chooseFile(candidate?: File) {
     if (!candidate) return;
@@ -72,29 +72,37 @@ export default function Home() {
     if (problem) { setError(problem); return; }
     if (input === "PDF") setPdfFile(candidate); else setImageFile(candidate);
     files.storeFile("input", candidate);
+    setOcrText("");
+    setSummary("");
+    setOutputType("Text");
     setError(""); setStatus("");
   }
-
-  // The OCR model isn't user-selectable yet (unlike the LLM summarizer above it) -- rapidocr-standard covers
-  // the common case of printed/standard-font text.
-  const OCR_MODEL_ID = "rapidocr-standard";
 
   async function summarize(content: Blob, filename: string, operation: "llm" | "ocr" | "both", busyMessage: string) {
     setProcessing(true); setStatus(busyMessage); setError("");
     try {
+      const outputName = operation === "ocr" ? "ocr.txt" : "summary.txt";
       const result = await api.process({
         operation,
         outputEntryId: "output-text",
         outputParentId: "output",
-        outputName: "summary.txt",
-        ocrModelId: operation !== "llm" ? OCR_MODEL_ID : undefined,
+        outputName,
+        ocrModelId: operation !== "llm" ? selectedOcrModel : undefined,
         llmModelId: operation !== "ocr" ? selectedModel : undefined,
         content,
         filename,
       });
-      files.recordServerText("output", result.data);
-      setSummary(result.data);
-      setStatus("Summary ready. Select Summary in Output to view it.");
+      files.recordServerText("output", result.data, outputName);
+      if (operation === "ocr") {
+        setOcrText(result.data);
+        setSummary("");
+        setOutputType("Text");
+        setStatus("OCR complete. Click Summarize below the recognized text when ready.");
+      } else {
+        setSummary(result.data);
+        setOutputType("Summary");
+        setStatus("Summary ready.");
+      }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not process this.");
       setStatus("");
@@ -105,37 +113,50 @@ export default function Home() {
 
   async function run() {
     setWord("");
+    setError("");
+    setStatus("");
     if (input === "Texts") {
       files.storeText("input", text);
-      if (!processingOptions.llm) {
-        // Nothing to run (LLM is off): keep the raw text as its own "summary", like before.
-        files.storeText("output", text);
-        setSummary(text); setStatus("Text ready. Select Summary in Output to view it.");
-        return;
-      }
       if (!selectedModel) { setError("No summarizer model is available."); return; }
       await summarize(new Blob([text], { type: "text/plain" }), "input.txt", "llm", "Summarizing...");
       return;
     }
 
     if (!activeFile) return;
-    if (!processingOptions.ocr && !processingOptions.llm) {
-      // Neither OCR nor LLM is on: just pass the file through, like before.
-      files.storeFile("output", activeFile);
-      if (input === "Image") { setOutputImage(activeFile); setStatus("Image ready. Select Image in Output to view it."); }
-      else { setOutputPdf(activeFile); setStatus("PDF ready. Select PDF in Output to view or download it."); }
+    if ((outputType === "Image" && input !== "Image") || (outputType === "PDF" && input !== "PDF")) {
+      setError("Choose the matching output type, or select Text to run OCR.");
       return;
     }
-    if (!processingOptions.ocr) { setError("Enable OCR to extract text from an image or PDF before summarizing."); return; }
-    if (processingOptions.llm && !selectedModel) { setError("No summarizer model is available."); return; }
+    if (outputType === "Image" && input === "Image") {
+      files.storeFile("output", activeFile);
+      setOutputImage(activeFile);
+      setStatus("Image ready.");
+      return;
+    }
+    if (outputType === "PDF" && input === "PDF") {
+      files.storeFile("output", activeFile);
+      setOutputPdf(activeFile);
+      setStatus("PDF ready.");
+      return;
+    }
+    if (!selectedOcrModel) { setError("No OCR model is available."); return; }
 
-    // The original file stays viewable in the Image/PDF output options; the extracted/summarized text is
-    // saved separately (see summarize()) and shown under the Summary output option.
+    // Keep the original file viewable while showing OCR text in the Text output option.
     files.storeFile("output", activeFile);
     if (input === "Image") setOutputImage(activeFile); else setOutputPdf(activeFile);
-    const operation = processingOptions.llm ? "both" : "ocr";
-    await summarize(activeFile, activeFile.name, operation,
-      processingOptions.llm ? "Extracting text and summarizing..." : "Extracting text...");
+    await summarize(activeFile, activeFile.name, "ocr", "Extracting text...");
+  }
+
+  async function summarizeOcrText() {
+    if (!ocrText.trim()) {
+      setError("Run OCR before summarizing.");
+      return;
+    }
+    if (!selectedModel) {
+      setError("No summarizer model is available.");
+      return;
+    }
+    await summarize(new Blob([ocrText], { type: "text/plain" }), "ocr.txt", "llm", "Summarizing...");
   }
 
   return <div className="app-shell" style={{ "--background": preferences.background } as CSSProperties}>
@@ -150,7 +171,6 @@ export default function Home() {
         <div className="sidebar-heading"><h2>Recent</h2><button className="pill"><Plus size={13} />New chat</button></div>
       </aside>
       <main className="panels">
-        <ModelSelector models={models} selectedModel={selectedModel} onSelect={setSelectedModel} />
         <InputPanel
           input={input}
           text={text}
@@ -159,19 +179,32 @@ export default function Home() {
           error={error}
           status={status}
           canRun={canRun}
+          runLabel={input === "Texts" ? "Summarize" :
+            (outputType === "Image" && input === "Image") || (outputType === "PDF" && input === "PDF")
+              ? `Show ${outputType}`
+              : "Run OCR"}
+          models={models}
+          selectedModel={selectedModel}
+          selectedOcrModel={selectedOcrModel}
+          onSelectModel={setSelectedModel}
+          onSelectOcrModel={setSelectedOcrModel}
           processingOptions={processingOptions}
           onProcessingOptionsChange={setProcessingOptions}
-          onTypeChange={type => { setInput(type); setError(""); setStatus(""); }}
+          onTypeChange={type => { setInput(type); setOcrText(""); setSummary(""); setOutputType(type === "Texts" ? "Summary" : "Text"); setError(""); setStatus(""); }}
           onTextChange={setText}
           onFileChange={chooseFile}
-          onRemoveFile={() => { input === "PDF" ? setPdfFile(null) : setImageFile(null); setError(""); setStatus(""); }}
-          onImageError={() => { setError("This image could not be opened. Please choose another image."); setImageFile(null); }}
+          onRemoveFile={() => { input === "PDF" ? setPdfFile(null) : setImageFile(null); setOcrText(""); setSummary(""); setOutputType("Text"); setError(""); setStatus(""); }}
+          onImageError={() => { setError("This image could not be opened. Please choose another image."); setImageFile(null); setOcrText(""); setSummary(""); setOutputType("Text"); }}
           onRun={run}
         />
         <OutputPanel
           outputType={outputType}
           setOutputType={setOutputType}
           summary={summary}
+          ocrText={ocrText}
+          canSummarize={!!ocrText.trim() && !!selectedModel}
+          processing={processing}
+          onSummarize={() => { void summarizeOcrText(); }}
           outputImage={outputImage}
           outputPdf={outputPdf}
           word={word}

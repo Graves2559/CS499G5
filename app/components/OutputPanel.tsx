@@ -8,6 +8,10 @@ type OutputPanelProps = {
   outputType: OutputType;
   setOutputType: Dispatch<SetStateAction<OutputType>>;
   summary: string;
+  ocrText: string;
+  canSummarize: boolean;
+  processing: boolean;
+  onSummarize: () => void;
   outputImage: File | null;
   outputPdf: File | null;
   word: string;
@@ -16,7 +20,7 @@ type OutputPanelProps = {
   onVolumeChange: (volume: number) => void;
 };
 
-export default function OutputPanel({ outputType, setOutputType, summary, outputImage, outputPdf, word, setWord, volume, onVolumeChange }: OutputPanelProps) {
+export default function OutputPanel({ outputType, setOutputType, summary, ocrText, canSummarize, processing, onSummarize, outputImage, outputPdf, word, setWord, volume, onVolumeChange }: OutputPanelProps) {
   const outputImageUrl = useFileUrl(outputImage);
   const outputPdfUrl = useFileUrl(outputPdf);
   const [defineNotice, setDefineNotice] = useState("");
@@ -26,9 +30,17 @@ export default function OutputPanel({ outputType, setOutputType, summary, output
   }
 
   return (<section className="panel output-panel" aria-labelledby="output-title">
-          <div className="panel-heading"><h2 id="output-title">Output</h2><div className="select-wrap"><select aria-label="Output type" value={outputType} onChange={e => { setOutputType(e.target.value as OutputType); setWord(""); }}><option>Summary</option><option>Image</option><option>PDF</option></select><ChevronDown size={16} /></div></div>
+          <div className="panel-heading"><h2 id="output-title">Output</h2><div className="select-wrap"><select aria-label="Output type" value={outputType} onChange={e => { setOutputType(e.target.value as OutputType); setWord(""); }}><option>Text</option><option>Summary</option><option>Image</option><option>PDF</option></select><ChevronDown size={16} /></div></div>
           <div className="output-body result-body">
-            {outputType === "Summary" ? <>
+            {outputType === "Text" ? <>
+              <textarea className="text-input summary-text" aria-label="OCR text output" readOnly value={ocrText}
+                placeholder="Run OCR on an image or PDF to see the recognized text here." />
+              <div className="actions">
+                <button className="run-button" type="button" disabled={!canSummarize || processing} onClick={onSummarize}>
+                  {processing ? "Summarizing..." : "Summarize"}
+                </button>
+              </div>
+            </> : outputType === "Summary" ? <>
               <div className="summary-layout">
                 <textarea className="text-input summary-text" aria-label="Summary output" readOnly value={summary}
                   placeholder="Enter text on the left and click Run."

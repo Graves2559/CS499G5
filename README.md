@@ -24,7 +24,8 @@ The `ollama` service runs the actual model server; `OLLAMA_PULL_MODEL` in `.env`
 1. Set `OLLAMA_PULL_MODEL=true` in `.env` (see `backend/Database/.env.example`).
 2. `docker compose up -d --build ollama` once, to pull `OLLAMA_MODEL` (default `llama3.1:8b`, ~4.7GB — the first pull can take a while). It's kept afterwards in the `ollama_data` volume, so this is a one-time cost.
 3. CPU-only inference inside Docker (no GPU passthrough on Mac) is slow — expect tens of seconds per summary, not instant.
-4. In the app, the OCR/LLM toggles are in Input's gear icon (⚙). OCR always uses the "Standard font OCR" model for now (no picker yet); the LLM summarizer model is chosen from the "Summary model" buttons above Input/Output.
+4. To add Qwen as a selectable summarizer, run `docker compose exec ollama ollama pull qwen2.5:7b` once.
+5. In the app, select OCR and summary models in Input's gear icon (⚙). Run OCR on an image or PDF; enter text or use **Summarize** below OCR output to call the selected LLM.
 
 ## Accounts and saved files
 
@@ -89,7 +90,7 @@ backend/
 
 # Notes
 
-- The schema is in `backend/Database/init/`. Postgres only runs these files on an **empty** volume. After editing them, run `docker compose down -v`, then `docker compose up --build`. This deletes the stored data.
+- The schema is in `backend/Database/init/`. Postgres only runs these files on an **empty** volume. The server applies the pending-email verification column migration automatically when it connects to an existing `user_db`. Do not run `docker compose down -v` unless you intend to delete all stored database data.
 - Content in Mongo is linked to Postgres by `index_entries.media_id` (= the GridFS file `_id`). See `backend/WI29_Server/infrastructure/MongoContentStore.py` and `PostgresFileRepositories.py`.
 - If port 5432, 27018 or 5050 is already used on your computer, change it in `.env` (`POSTGRES_PORT`, `MONGO_PORT`, `PGADMIN_PORT`) or stop the other program. Port 8000 is set in `docker-compose.yml`.
 - The default passwords (`changeme`) are for local development only.

@@ -11,6 +11,13 @@ from CommonErrors.Errors import ConflictError
 from UserLogin.domain.User import User
 
 _HASH_PREFIX = "scrypt"
+_PENDING_VERIFICATION_MIGRATION = """
+    ALTER TABLE users
+        ADD COLUMN IF NOT EXISTS pending_email TEXT,
+        ADD COLUMN IF NOT EXISTS pending_code_hash BYTEA,
+        ADD COLUMN IF NOT EXISTS pending_expiry TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS pending_attempts INTEGER NOT NULL DEFAULT 0
+"""
 
 
 # password_hash is a TEXT column: "scrypt$<salt hex>$<hash hex>". Only the hash is stored, never the password.
@@ -33,7 +40,13 @@ class UserDatabaseAdapter:
     # autocommit: every statement takes effect immediately.
     def connect(self):
         if self._conn is None or self._conn.closed:
-            self._conn = psycopg.connect(self.connectionString, autocommit=True)
+            conn = psycopg.connect(self.connectionString, autocommit=True)
+            try:
+                conn.execute(_PENDING_VERIFICATION_MIGRATION)
+            except Exception:
+                conn.close()
+                raise
+            self._conn = conn
         return self._conn
 
     def disconnect(self):
