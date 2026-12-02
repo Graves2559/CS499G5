@@ -18,7 +18,7 @@ from AI.infrastructure.RapidOCREngine import RapidOCREngine
 from AI.infrastructure.StaticModelCatalog import StaticModelCatalog
 from AI.infrastructure.TrOCREngine import TrOCREngine
 from Security.application.EncryptionManager import EncryptionManager
-from Security.infrastructure.AesGcmCypher import AesGcmCypher
+from Security.infrastructure.Cypher import Cypher
 from Security.infrastructure.InMemoryResetConfirmations import InMemoryResetConfirmations
 from Security.infrastructure.KeyRecordDatabaseAdapter import KeyRecordDatabaseAdapter
 from UserLogin.application.UserManager import UserManager
@@ -64,7 +64,7 @@ def buildContainer(settings: Optional[Settings] = None) -> Container:
     # EncryptionManager (Security's facade) is the SymmetricKeyVault port's real implementation -- it is
     # passed in directly (structural typing) rather than through a WI29_Server-specific adapter class.
     vault = EncryptionManager(
-        KeyRecordDatabaseAdapter(s.conninfo("keyrecord_db")), AesGcmCypher(), InMemoryResetConfirmations(),
+        KeyRecordDatabaseAdapter(s.conninfo("keyrecord_db")), Cypher(), InMemoryResetConfirmations(),
     )
     files = FileService(
         PostgresFolderRepository(s.conninfo("indexDB")),

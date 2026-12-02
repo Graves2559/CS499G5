@@ -2,7 +2,7 @@
 test_file_encryption.py
 
 FileService's integration with a SymmetricKeyVault (Security's EncryptionManager, wired with the real
-AesGcmCypher so this exercises actual encryption, not a stand-in): uploading with a passphrase encrypts the
+Cypher so this exercises actual encryption, not a stand-in): uploading with a passphrase encrypts the
 content at rest, downloading needs the same passphrase, and rotating the key re-encrypts existing files
 under a fresh dataKey without changing the passphrase.
 '''
@@ -11,7 +11,7 @@ import pytest
 from CommonErrors.Errors import CorruptedDataError, ValidationError
 from Fakes import FakeContent, FakeFileIndex, FakeFolders, FakeKeyRecords
 from Security.application.EncryptionManager import EncryptionManager
-from Security.infrastructure.AesGcmCypher import AesGcmCypher
+from Security.infrastructure.Cypher import Cypher
 from Security.infrastructure.InMemoryResetConfirmations import InMemoryResetConfirmations
 from WI29_Server.application.FileService import FileService
 
@@ -21,7 +21,7 @@ PASSPHRASE = "correct horse battery staple"
 
 @pytest.fixture
 def vault():
-    return EncryptionManager(FakeKeyRecords(), AesGcmCypher(), InMemoryResetConfirmations())
+    return EncryptionManager(FakeKeyRecords(), Cypher(), InMemoryResetConfirmations())
 
 
 @pytest.fixture
