@@ -16,7 +16,10 @@ _PENDING_VERIFICATION_MIGRATION = """
         ADD COLUMN IF NOT EXISTS pending_email TEXT,
         ADD COLUMN IF NOT EXISTS pending_code_hash BYTEA,
         ADD COLUMN IF NOT EXISTS pending_expiry TIMESTAMPTZ,
-        ADD COLUMN IF NOT EXISTS pending_attempts INTEGER NOT NULL DEFAULT 0
+        ADD COLUMN IF NOT EXISTS pending_attempts INTEGER NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS pending_last_sent_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS pending_codes_issued INTEGER NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS pending_window_started_at TIMESTAMPTZ
 """
 
 
