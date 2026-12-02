@@ -1,4 +1,20 @@
 #
+# Stage 1: build the UI (app/) into dist/ so docker compose up --build always
+# ships the current frontend, instead of relying on a developer running
+# `npm run build` by hand first.
+FROM node:22-slim AS frontend-build
+
+WORKDIR /ui
+
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY index.html vite.config.ts tsconfig.json ./
+COPY public ./public
+COPY app ./app
+RUN npm run build
+
+# Stage 2: the actual server image
 FROM python:3.11-slim
 
 WORKDIR /app
@@ -18,7 +34,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/CommonErrors ./backend/CommonErrors
 COPY backend/UserLogin ./backend/UserLogin
 COPY backend/WI29_Server ./backend/WI29_Server
-COPY dist ./dist
+COPY --from=frontend-build /ui/dist ./dist
 ENV PYTHONPATH=/app/backend
 
 # The private/free port here is the one used within the main.py of WI29_Server
