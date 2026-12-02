@@ -47,3 +47,16 @@ class AIWorkflowService:
             return self.llm.process_text(ocr_file.getData(), output_entry_id, llm_model_id)
 
         raise ValidationError(f"Unsupported AI operation: {operation}")
+
+    def execute_text(
+        self,
+        operation: AIOperation,
+        text: str,
+        output_entry_id: str,
+        llm_model_id: str | None = None,
+    ) -> File:
+        if operation not in (AIOperation.LLM, AIOperation.BOTH):
+            raise ValidationError("OCR is not supported for plain text input.")
+        if llm_model_id is None:
+            raise ValidationError("llm_model_id is required for text processing.")
+        return self.llm.process_text(text, output_entry_id, llm_model_id)

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Upload, ChevronDown, FileText, Settings } from "lucide-react";
-import type { InputType, ProcessingOptions } from "../types";
+import type { AIModel, InputType, ProcessingOptions } from "../types";
+import ModelSelector from "./ModelSelector";
 
 type InputPanelProps = {
   input: InputType;
@@ -10,6 +11,12 @@ type InputPanelProps = {
   error: string;
   status: string;
   canRun: boolean;
+  runLabel: string;
+  models: AIModel[];
+  selectedModel: string;
+  selectedOcrModel: string;
+  onSelectModel: (modelId: string) => void;
+  onSelectOcrModel: (modelId: string) => void;
   processingOptions: ProcessingOptions;
   onProcessingOptionsChange: Dispatch<SetStateAction<ProcessingOptions>>;
   onTypeChange: (type: InputType) => void;
@@ -20,7 +27,7 @@ type InputPanelProps = {
   onRun: () => void;
 };
 
-export default function InputPanel({ input, text, activeFile, imageUrl, error, status, canRun, processingOptions, onProcessingOptionsChange, onTypeChange, onTextChange, onFileChange, onRemoveFile, onImageError, onRun }: InputPanelProps) {
+export default function InputPanel({ input, text, activeFile, imageUrl, error, status, canRun, runLabel, models, selectedModel, selectedOcrModel, onSelectModel, onSelectOcrModel, processingOptions, onProcessingOptionsChange, onTypeChange, onTextChange, onFileChange, onRemoveFile, onImageError, onRun }: InputPanelProps) {
   const picker = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [tab, setTab] = useState<"document" | "prompt">("document");
@@ -61,11 +68,16 @@ export default function InputPanel({ input, text, activeFile, imageUrl, error, s
               <div className="processing-settings" ref={processingSettings} onBlur={e => {
                 if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSettingsOpen(false);
               }}>
-                <button ref={settingsButton} className="processing-settings-button" type="button" aria-label="OCR and LLM settings" title="OCR and LLM settings" aria-expanded={settingsOpen} aria-controls="processing-settings-panel" onClick={() => setSettingsOpen(open => !open)}><Settings size={18} /></button>
+                <button ref={settingsButton} className="processing-settings-button" type="button" aria-label="AI model settings" title="AI model settings" aria-expanded={settingsOpen} aria-controls="processing-settings-panel" onClick={() => setSettingsOpen(open => !open)}><Settings size={18} /></button>
                 {settingsOpen && <div id="processing-settings-panel" className="processing-popover" role="group" aria-labelledby="processing-settings-title">
-                  <h2 id="processing-settings-title">Processing</h2>
-                  <label><span>OCR<small>Extract text from images</small></span><input type="checkbox" checked={processingOptions.ocr} onChange={e => onProcessingOptionsChange(current => ({ ...current, ocr: e.target.checked }))} /></label>
-                  <label><span>LLM<small>Use a prompt to generate a response</small></span><input type="checkbox" checked={processingOptions.llm} onChange={e => onProcessingOptionsChange(current => ({ ...current, llm: e.target.checked }))} /></label>
+                  <h2 id="processing-settings-title">AI models</h2>
+                  <ModelSelector
+                    models={models}
+                    selectedModel={selectedModel}
+                    onSelect={onSelectModel}
+                    selectedOcrModel={selectedOcrModel}
+                    onSelectOcr={onSelectOcrModel}
+                  />
                 </div>}
               </div>
             </div>
@@ -85,7 +97,7 @@ export default function InputPanel({ input, text, activeFile, imageUrl, error, s
             <input key={input} ref={picker} className="file-picker" type="file" accept={input === "PDF" ? "application/pdf,.pdf" : "image/png,image/jpeg"} aria-label={input === "PDF" ? "Choose a PDF" : "Choose an image"} onChange={e => { onFileChange(e.target.files?.[0]); e.target.value = ""; }} />
             {input === "Texts" ? <textarea className="text-input" aria-label="Text to copy" value={text} onChange={e => onTextChange(e.target.value)} placeholder="Type or paste your text here..." /> : <div className={`image-area${dragging ? " dragging" : ""}`} onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }} onDrop={e => { e.preventDefault(); setDragging(false); onFileChange(e.dataTransfer.files[0]); }}>
               {activeFile ? <>
-                {input === "Image" ? <img className="image-preview" src={imageUrl || undefined} alt={`Preview of ${activeFile.name}`} onError={onImageError} /> : <div className="pdf-input-card"><FileText size={44} strokeWidth={1.3} /><span>{activeFile.name}</span><small>Click Run, then select PDF in Output.</small></div>}
+                {input === "Image" ? <img className="image-preview" src={imageUrl || undefined} alt={`Preview of ${activeFile.name}`} onError={onImageError} /> : <div className="pdf-input-card"><FileText size={44} strokeWidth={1.3} /><span>{activeFile.name}</span><small>Select PDF in Output and click Show PDF to preview it.</small></div>}
                 <div className="image-details"><span>{activeFile.name}</span><div><button className="pill" onClick={() => picker.current?.click()}>Replace</button><button className="pill" onClick={onRemoveFile}>Remove</button></div></div>
               </> : <button className="dropzone" onClick={() => picker.current?.click()}><Upload size={20} strokeWidth={1.5} /><span>Drop {input === "PDF" ? "a PDF" : "an image"} here, or click to browse</span><small>{input === "PDF" ? "PDF up to 25MB" : "PNG, JPG up to 10MB"}</small></button>}
             </div>}
@@ -101,7 +113,7 @@ export default function InputPanel({ input, text, activeFile, imageUrl, error, s
                 <label><input type="checkbox" checked={processingOptions.pdf} onChange={e => onProcessingOptionsChange(current => ({ ...current, pdf: e.target.checked }))} aria-describedby="export-format" />PDF</label>
                 <span id="export-format" className="export-format" aria-live="polite">Output file: {processingOptions.pdf ? ".pdf" : ".txt"}</span>
               </div>
-              <button className="run-button" disabled={!canRun} onClick={onRun}>Run</button>
+              <button className="run-button" disabled={!canRun} onClick={onRun}>{runLabel}</button>
             </div>
           </div>
         </section>);

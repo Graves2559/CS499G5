@@ -4,6 +4,7 @@ from AI.application.AIWorkflowService import AIOperation, AIWorkflowService
 from AI.application.LLMService import LLMService
 from AI.application.ModelCatalogService import ModelCatalogService
 from AI.application.OCRService import OCRService
+from AI.domain.Models import ModelInfo
 from AI.domain.Results import OCRResult, SummaryResult
 from AI.infrastructure.StaticModelCatalog import StaticModelCatalog
 from AI.infrastructure.OCRModelRouter import OCRModelRouter
@@ -50,9 +51,17 @@ def test_llm_requires_a_model(workflow, source):
 
 
 def test_catalog_rejects_unavailable_model():
-    catalog = ModelCatalogService(StaticModelCatalog())
+    catalog = ModelCatalogService(StaticModelCatalog([
+        ModelInfo("disabled", "Disabled", "summarizer", False),
+    ]))
     with pytest.raises(ValidationError):
-        catalog.require_model("mistral:7b", "summarizer")
+        catalog.require_model("disabled", "summarizer")
+
+
+def test_catalog_includes_qwen_summarizer():
+    catalog = ModelCatalogService(StaticModelCatalog())
+    model = catalog.require_model("qwen2.5:7b", "summarizer")
+    assert model.name == "Qwen 2.5 7B"
 
 
 def test_ocr_model_router_selects_requested_engine(source):

@@ -30,13 +30,15 @@ The frontend should send model IDs, not provider-specific configuration.
 
 The default model choices are:
 
-- `rapidocr-standard`: standard/printed font OCR.
-- `trocr-handwritten`: handwriting recognition through TrOCR.
+- `rapidocr-standard`: multi-line printed-text OCR, including scanned PDF pages.
+- `trocr-handwritten`: TrOCR line recognition (coming soon in the UI).
+- `CRNN`: CRNN line recognition (coming soon in the UI).
 - `llama3.1:8b`: document summarization through Ollama.
+- `qwen2.5:7b`: alternative document summarization through Ollama.
 
 The `OCRModelRouter` selects the OCR adapter from the model ID. This keeps
-standard-font OCR and handwriting recognition interchangeable at the application
-boundary while allowing the frontend to use buttons instead of provider details.
+OCR and handwriting recognition adapters interchangeable at the application
+boundary while keeping provider details out of the frontend.
 
 ## StorageNode workflow
 
@@ -77,11 +79,16 @@ Upload Image -> POST /api/ai/process -> StorageNode.File
 -> FileService.putFile -> Output panel -> Copy text
 ```
 
+PDF OCR extracts embedded page text directly and rasterizes scanned pages for
+RapidOCR. CRNN and TrOCR are not offered for scanned PDFs because they currently
+recognize cropped single text lines.
+
 ### AI document summarization
 
 - **US07 summarization:** Implemented through Ollama.
 - **US014 summary interface:** Implemented through the same Output panel.
 - `llama3.1:8b` is the default configured summarizer.
+- `qwen2.5:7b` can be pulled with `docker compose exec ollama ollama pull qwen2.5:7b`.
 - Empty input and input over 12,000 characters are rejected.
 - Generated summaries are saved in the user's Output folder and returned in
   the API response.
