@@ -83,7 +83,6 @@ def buildContainer(settings: Optional[Settings] = None) -> Container:
         emailSender=(SmtpEmailSender(s.smtpHost, s.smtpPort, s.smtpUsername, s.smtpPassword,
                                      s.smtpFromAddress, s.smtpUseTls)
                     if s.smtpHost else ConsoleEmailSender()),
-        resendLimiter=SlidingWindowLimiter(s.resendMaxPerWindow, s.resendWindowSeconds),
         onSignedIn=files.ensureDefaultFolders,  # everyone who signs in has their default folders
     )
     keys = KeyService(userManager, vault)

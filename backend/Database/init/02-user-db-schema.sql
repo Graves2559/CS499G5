@@ -21,14 +21,17 @@ CREATE TABLE users (
                                                       -- (see User.py/EncryptionManager.Encrypt -- encrypt()
                                                       -- refuses when false; decrypt() persists content back
                                                       -- to plaintext_data when false, read-only when true)
-    -- Mirrors User._pendingEmail/_pendingCodeHash/_pendingExpiry/_pendingAttempts exactly (see
-    -- User.getPendingVerification/loadPendingVerification). Every HTTP request builds a fresh User from this
-    -- row, so the code/expiry/attempt-count issued by requestEmailVerification must live here, not only in
-    -- memory, or the very next request (e.g. the one verifying it) would never see it.
-    pending_email     TEXT,
-    pending_code_hash BYTEA,
-    pending_expiry    TIMESTAMPTZ,
-    pending_attempts  INTEGER NOT NULL DEFAULT 0,
+    -- Mirrors VerificationCode's fields exactly (see User.getPendingVerification/loadPendingVerification).
+    -- Every HTTP request builds a fresh User from this row, so the code/expiry/attempt-count issued by
+    -- requestEmailVerification, and the RQ7 resend-cooldown/24h-lockout counters, must live here, not only
+    -- in memory, or the very next request (e.g. the one verifying it) would never see it.
+    pending_email             TEXT,
+    pending_code_hash         BYTEA,
+    pending_expiry            TIMESTAMPTZ,
+    pending_attempts          INTEGER NOT NULL DEFAULT 0,
+    pending_last_sent_at      TIMESTAMPTZ,       -- RQ7: 60s must pass since this before another code is sent
+    pending_codes_issued      INTEGER NOT NULL DEFAULT 0,  -- RQ7: resets once pending_window_started_at is 24h old
+    pending_window_started_at TIMESTAMPTZ,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

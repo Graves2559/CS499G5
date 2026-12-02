@@ -1,4 +1,5 @@
 import re
+from datetime import datetime, timezone
 
 import pytest
 
@@ -32,13 +33,14 @@ def clock():
 
 @pytest.fixture
 def auth(clock):
+    # UserManager's clock shares the same ticking seconds as the float-based Clock used for sessions/login
+    # limiting, so advancing clock.now in a test moves RQ7's resend cooldown/lockout forward too.
     return AuthService(
-        UserManager(FakeUsers(), FakeHasher()),
+        UserManager(FakeUsers(), FakeHasher(), clock=lambda: datetime.fromtimestamp(clock.now, tz=timezone.utc)),
         InMemorySessionStore(3600, clock),
         SlidingWindowLimiter(5, 60, clock=clock),
         SlidingWindowLimiter(2, 60, clock=clock),
         emailSender=FakeEmailSender(),
-        resendLimiter=SlidingWindowLimiter(3, 60, clock=clock),
     )
 
 
@@ -59,9 +61,10 @@ def test_wrong_verification_code_is_rejected_and_does_not_sign_in(auth):
     assert auth.username(token) == "alice"
 
 
-def test_resend_sends_a_fresh_code_to_the_same_email(auth):
+def test_resend_sends_a_fresh_code_to_the_same_email(auth, clock):
     auth.register("alice", "alice@example.com", STRONG)
     firstCode = _codeSentTo(auth.emailSender, "alice@example.com")
+    clock.now += 61  # RQ7: 60s must pass between codes
     auth.resendVerificationCode("alice")
     secondCode = _codeSentTo(auth.emailSender, "alice@example.com")
     assert len(auth.emailSender.sent) == 2
@@ -71,12 +74,22 @@ def test_resend_sends_a_fresh_code_to_the_same_email(auth):
     assert auth.username(token) == "alice"
 
 
-def test_resend_is_throttled(auth):
+def test_resend_within_60s_is_rejected(auth):
     auth.register("alice", "alice@example.com", STRONG)
-    for _ in range(3):
+    with pytest.raises(TooManyRequestsError, match=r"wait \d+s"):
         auth.resendVerificationCode("alice")
-    with pytest.raises(TooManyRequestsError):
+
+
+def test_resend_is_locked_out_after_10_codes_in_24h(auth, clock):
+    auth.register("alice", "alice@example.com", STRONG)  # code #1
+    for _ in range(9):  # codes #2-#10
+        clock.now += 61
         auth.resendVerificationCode("alice")
+    clock.now += 61
+    with pytest.raises(TooManyRequestsError, match="24 hours"):
+        auth.resendVerificationCode("alice")
+    clock.now += 24 * 60 * 60  # the lockout lifts a full day after the first code in this burst
+    auth.resendVerificationCode("alice")  # no longer raises
 
 
 def test_login_with_username_or_email(auth):

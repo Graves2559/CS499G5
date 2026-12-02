@@ -47,12 +47,12 @@ def buildKeyRouter(auth: AuthService, keys: KeyService, files: FileService) -> A
         return {"ok": True}
 
     # RQ4: the code itself is never returned here -- it must reach the user only through their bound email.
-    # TODO: this does not send an email yet (no mailer exists anywhere in this app yet -- see
-    # UserLogin/domain/EmailService.py); the code is only logged server-side in the meantime.
     @router.post("/api/security/reset/request")
     def requestResetConfirmation(username: str = Depends(currentUser)):
+        account = currentAccount(username)
         code = keys.requestResetConfirmation(username)
-        print(f"[RQ4] Symmetric-key reset confirmation code for {username}: {code} (email sending not implemented)")
+        auth.emailSender.send(account.getEmail(), "Your symmetric-key reset confirmation code",
+                              f"Your confirmation code is {code}. Enter it to continue resetting your key.")
         return {"message": "A confirmation code has been sent to your bound email."}
 
     @router.post("/api/security/reset/passphrase")

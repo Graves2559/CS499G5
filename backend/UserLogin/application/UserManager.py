@@ -5,7 +5,8 @@ Use cases for user accounts: register, authenticate, edit, and remove. There is 
 README RQ2): every account signs in with its own username/email and password.
 Depends only on the domain and on the ports in Ports.py.
 '''
-from typing import Optional
+from datetime import datetime, timezone
+from typing import Callable, Optional
 
 from CommonErrors.Errors import ConflictError, UnauthorizedError, ValidationError
 from UserLogin.application.Ports import PasswordHasher, UserRepository
@@ -17,9 +18,13 @@ from UserLogin.domain.User import User
 
 
 class UserManager:
-    def __init__(self, users: UserRepository, hasher: PasswordHasher):
+    # clock is injectable (like SlidingWindowLimiter's) so tests can control RQ7's resend cooldown/24h lockout
+    # without real sleeps; production uses the real wall clock.
+    def __init__(self, users: UserRepository, hasher: PasswordHasher,
+                 clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)):
         self.users = users
         self.hasher = hasher
+        self.clock = clock
         self._dummyHash = None
 
     # The checks that need no password: usernames and emails are well formed and not taken.
@@ -82,13 +87,13 @@ class UserManager:
         user.setEmail(newEmail)
 
     # Starts binding `email` to the account. Returns the verification code, which the caller must send to that
-    # address and never show to the requester.
+    # address and never show to the requester. Raises TooManyRequestsError for RQ7's resend cooldown/lockout.
     def requestEmailVerification(self, user: User, email: str) -> str:
         requireValidEmail(email)
         found = self.users.findUsername(email)
         if found is not None and found.lower() != user.getUsername().lower():
             raise ConflictError("That email is already in use.")
-        code = user.requestEmailVerification(email)
+        code = user.requestEmailVerification(email, now=self.clock())
         self.users.syncPendingVerification(user)
         return code
 
@@ -96,7 +101,7 @@ class UserManager:
     def verifyEmail(self, user: User, code: str):
         previous = user.getEmail()
         try:
-            email = user.verifyEmail(code)
+            email = user.verifyEmail(code, now=self.clock())
         finally:
             # Persists the attempt either way: a wrong guess must count against the 5-attempt limit even
             # though `user` is a fresh object next request, and a correct one must clear the pending state.

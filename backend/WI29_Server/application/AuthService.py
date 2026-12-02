@@ -27,14 +27,12 @@ class AuthService:
     # onSignedIn(username) runs every time a session starts, e.g. to give a new user their default folders.
     def __init__(self, accounts: Accounts, sessions: SessionStore,
                  loginLimiter: AttemptLimiter, registerLimiter: AttemptLimiter,
-                 emailSender: Optional[EmailSender] = None, resendLimiter: Optional[AttemptLimiter] = None,
-                 onSignedIn: Optional[Callable[[str], None]] = None):
+                 emailSender: Optional[EmailSender] = None, onSignedIn: Optional[Callable[[str], None]] = None):
         self.accounts = accounts
         self.sessions = sessions
         self.loginLimiter = loginLimiter
         self.registerLimiter = registerLimiter
         self.emailSender = emailSender or _NoEmailSender()
-        self.resendLimiter = resendLimiter
         self.onSignedIn = onSignedIn
 
     # Creates the account if it does not exist yet. The registration password rule is not applied to it.
@@ -70,15 +68,10 @@ class AuthService:
         self.accounts.verifyEmail(user, code)
         return self._startSession(user.getUsername())
 
-    # Sends a fresh code to the same pending email (e.g. "Resend code"). Throttled separately from
-    # registerLimiter so repeatedly asking for a new code cannot be used to bypass it.
+    # Sends a fresh code to the same pending email (e.g. "Resend code"). RQ7's 60s cooldown / 10-per-24h
+    # lockout (enforced inside requestEmailVerification) is what actually throttles this.
     def resendVerificationCode(self, username: str):
-        key = username.strip().lower()
-        if self.resendLimiter and self.resendLimiter.blocked(key):
-            raise TooManyRequestsError("Please wait a bit before requesting another code.")
         user = self._pendingUser(username)
-        if self.resendLimiter:
-            self.resendLimiter.record(key)
         self._sendVerificationCode(user, user.getPendingEmail())
 
     def _pendingUser(self, username: str) -> Account:

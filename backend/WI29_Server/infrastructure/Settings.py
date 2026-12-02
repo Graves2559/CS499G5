@@ -25,8 +25,6 @@ class Settings:
     loginMaxFailures: int = 5
     registerMaxPerWindow: int = 10
     limitWindowSeconds: int = 60
-    resendMaxPerWindow: int = 3
-    resendWindowSeconds: int = 60
     # Empty smtpHost means ConsoleEmailSender is used instead (prints the code; see Container.py). Set these
     # to send real email (e.g. smtp.gmail.com:587 with an app password).
     smtpHost: str = ""

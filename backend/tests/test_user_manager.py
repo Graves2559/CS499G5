@@ -112,7 +112,7 @@ def test_code_is_discarded_after_too_many_wrong_guesses(manager):
     for _ in range(5):
         with pytest.raises(ValidationError, match="Wrong verification code"):
             manager.verifyEmail(user, wrong)
-    with pytest.raises(ValidationError, match="No email is waiting"):
+    with pytest.raises(ValidationError, match="No code is waiting"):
         manager.verifyEmail(user, code)
 
 
@@ -210,7 +210,7 @@ def test_wrong_guess_count_survives_being_refetched_too():
     for _ in range(5):
         with pytest.raises(ValidationError, match="Wrong verification code"):
             manager.verifyEmail(manager.users.get("alice"), wrong)  # a fresh User object every time
-    with pytest.raises(ValidationError, match="No email is waiting"):
+    with pytest.raises(ValidationError, match="No code is waiting"):
         manager.verifyEmail(manager.users.get("alice"), code)  # the 5 guesses above discarded it for real
 
 
