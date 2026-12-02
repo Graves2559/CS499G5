@@ -26,6 +26,15 @@ export function useFiles(gateway: FilesGateway, signedIn: boolean, reportError: 
     });
   }
 
+  function recordTextLocally(parentId: string, value: string) {
+    const id = `${parentId}-text`;
+    const name = parentId === "input" ? "input.txt" : "summary.txt";
+    const now = new Date().toISOString();
+    setEntries(current => current.some(entry => entry.id === id)
+      ? current.map(entry => entry.id === id ? { ...entry, text: value, dateModified: now } : entry)
+      : [...current, { id, parentId, name, kind: "file", description: "", text: value, dateModified: now }]);
+  }
+
   return {
     entries,
     signedIn,
@@ -39,14 +48,14 @@ export function useFiles(gateway: FilesGateway, signedIn: boolean, reportError: 
     },
 
     storeText(parentId: string, value: string) {
-      const id = `${parentId}-text`;
+      recordTextLocally(parentId, value);
       const name = parentId === "input" ? "input.txt" : "summary.txt";
-      const now = new Date().toISOString();
-      setEntries(current => current.some(entry => entry.id === id)
-        ? current.map(entry => entry.id === id ? { ...entry, text: value, dateModified: now } : entry)
-        : [...current, { id, parentId, name, kind: "file", description: "", text: value, dateModified: now }]);
-      saveToServer(id, parentId, name, new Blob([value], { type: "text/plain" }), false);
+      saveToServer(`${parentId}-text`, parentId, name, new Blob([value], { type: "text/plain" }), false);
     },
+
+    // Mirrors storeText's local bookkeeping only, for text the server already saved itself (e.g. the AI
+    // process endpoint writes its own output file) -- calling storeText too would save it a second time.
+    recordServerText: recordTextLocally,
 
     // The actions below throw an Error with a message to show when the server refuses.
     async createFolder(parentId: string | null, name: string, description: string) {

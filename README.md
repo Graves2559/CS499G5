@@ -9,12 +9,22 @@ One `docker compose up --build` starts everything:
 | wi29-server | http://localhost:8000 | FastAPI server + the built UI |
 | UserCredentials (postgres) | localhost:5432 | Users, key records, and a small index of journal entries (metadata + `media_id`) (databases `user_db`, `keyrecord_db`, `indexDB`) |
 | IMG_VID_TXT (mongo) | localhost:27018 | Image/text/video content (GridFS, database `UserFiles`) |
+| ollama | localhost:11434 | LLM summarizer backend (see "LLM summarization" below) |
 | pgadmin | http://localhost:5050 | Postgres web GUI |
 
 ## Frontend
 
 1. Install and start **Docker Desktop**. Nothing else needs to be installed to run the stack (no local Postgres, MongoDB or Node.js) — `backend/WI29_Server/Dockerfile` builds the UI itself in a `node:22-slim` stage and copies its `dist/` output into the server image, so `docker compose up --build` always ships the current frontend.
 2. (Optional) To change passwords or ports, copy `backend/Database/.env.example` to `.env` in this folder and edit it. Without it, the defaults below are used.
+
+## LLM summarization
+
+The `ollama` service runs the actual model server; `OLLAMA_PULL_MODEL` in `.env` defaults to `false` so starting the stack never triggers a large, unexpected download on its own. The summarizer returns "Ollama could not be reached" (or an empty model list) until you opt in:
+
+1. Set `OLLAMA_PULL_MODEL=true` in `.env` (see `backend/Database/.env.example`).
+2. `docker compose up -d --build ollama` once, to pull `OLLAMA_MODEL` (default `llama3.1:8b`, ~4.7GB — the first pull can take a while). It's kept afterwards in the `ollama_data` volume, so this is a one-time cost.
+3. CPU-only inference inside Docker (no GPU passthrough on Mac) is slow — expect tens of seconds per summary, not instant.
+4. In the app, the OCR/LLM toggles are in Input's gear icon (⚙). OCR always uses the "Standard font OCR" model for now (no picker yet); the LLM summarizer model is chosen from the "Summary model" buttons above Input/Output.
 
 ## Accounts and saved files
 

@@ -33,10 +33,14 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS:-}
       SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+      # Reaches the ollama service below instead of the ollama Python package's localhost:11434 default.
+      OLLAMA_HOST: http://ollama:11434
     depends_on:
       postgres:
         condition: service_healthy
       mongo:
+        condition: service_healthy
+      ollama:
         condition: service_healthy
 
   postgres:
@@ -76,6 +80,28 @@ services:
       timeout: 5s
       retries: 10
 
+  # Runs the LLM summarizer model (see AI/infrastructure/OllamaEngine.py). The model itself (~4.7GB for
+  # llama3.1:8b) only downloads when OLLAMA_PULL_MODEL=true in .env -- it defaults to false so `docker
+  # compose up` never starts a large, unexpected download on its own. Flip it to true, then
+  # `docker compose up -d --build ollama` once to pull it (kept afterwards in the ollama_data volume).
+  ollama:
+    image: ollama/ollama
+    container_name: ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      OLLAMA_PULL_MODEL: ${OLLAMA_PULL_MODEL:-false}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.1:8b}
+    entrypoint: ["sh", "-c", "ollama serve & until ollama list >/dev/null 2>&1; do sleep 1; done; if [ \"$$OLLAMA_PULL_MODEL\" = \"true\" ]; then ollama pull \"$$OLLAMA_MODEL\"; fi; wait"]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   pgadmin:
     image: dpage/pgadmin4
     container_name: pgadmin
@@ -97,3 +123,4 @@ volumes:
   journaling_postgres_data:
   journaling_mongo_data:
   journaling_pgadmin_data:
+  ollama_data:

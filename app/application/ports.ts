@@ -23,6 +23,27 @@ export interface FilesGateway {
   fileContent(id: string): Promise<Blob>;
 }
 
+export type AIOperation = "ocr" | "llm" | "both";
+
+export type AIProcessRequest = {
+  operation: AIOperation;
+  outputEntryId: string;
+  outputParentId: string;
+  outputName: string;
+  ocrModelId?: string;
+  llmModelId?: string;
+  content: Blob;
+  filename: string;
+};
+
+export type AIProcessResult = {
+  entryId: string;
+  name: string;
+  data: string;
+};
+
 export interface AIGateway {
   listModels(): Promise<AIModel[]>;
+  // Runs OCR and/or LLM summarization server-side; the result is already saved as outputEntryId.
+  process(request: AIProcessRequest): Promise<AIProcessResult>;
 }

@@ -1,7 +1,7 @@
 // Infrastructure: the only code that talks to the server (fetch, URLs, status codes). It implements the gateway
 // ports of the application layer, so nothing else needs to know how the server is reached.
 import type { AIModel, FileEntry } from "../types";
-import type { AIGateway, AuthGateway, FilesGateway } from "../application/ports";
+import type { AIGateway, AIProcessRequest, AIProcessResult, AuthGateway, FilesGateway } from "../application/ports";
 
 export class ApiError extends Error {
   status: number;
@@ -52,4 +52,16 @@ export const api: AuthGateway & FilesGateway & AIGateway = {
   },
   async fileContent(id) { return (await request(`/api/files/${encodeURIComponent(id)}/content`)).blob(); },
   async listModels(): Promise<AIModel[]> { return (await request("/api/ai/models")).json(); },
+  async process(req: AIProcessRequest): Promise<AIProcessResult> {
+    const form = new FormData();
+    form.append("operation", req.operation);
+    form.append("output_entry_id", req.outputEntryId);
+    form.append("output_parent_id", req.outputParentId);
+    form.append("output_name", req.outputName);
+    if (req.ocrModelId) form.append("ocr_model_id", req.ocrModelId);
+    if (req.llmModelId) form.append("llm_model_id", req.llmModelId);
+    form.append("upload", req.content, req.filename);
+    const result = await (await request("/api/ai/process", { method: "POST", body: form })).json();
+    return { entryId: result.entry_id, name: result.name, data: result.data };
+  },
 };

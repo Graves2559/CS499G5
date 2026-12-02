@@ -34,6 +34,7 @@ export default function Home() {
   const [error, setError] = useState("");
   const [word, setWord] = useState("");
   const [status, setStatus] = useState("");
+  const [processing, setProcessing] = useState(false);
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const [authNotice, setAuthNotice] = useState("");
   const [preferences, setPreferences] = useState<Preferences>({ encryption: false, lossless: true, background: "#0b0610" });
@@ -63,7 +64,7 @@ export default function Home() {
   }
 
   const activeFile = input === "PDF" ? pdfFile : imageFile;
-  const canRun = input === "Texts" || !!activeFile;
+  const canRun = (input === "Texts" || !!activeFile) && !processing;
 
   function chooseFile(candidate?: File) {
     if (!candidate) return;
@@ -74,18 +75,67 @@ export default function Home() {
     setError(""); setStatus("");
   }
 
-  function run() {
-    if (input === "Texts") {
-      files.storeText("input", text); files.storeText("output", text);
-      setSummary(text); setStatus("Text ready. Select Summary in Output to view it.");
-    } else if (input === "Image" && imageFile) {
-      files.storeFile("output", imageFile);
-      setOutputImage(imageFile); setStatus("Image ready. Select Image in Output to view it.");
-    } else if (input === "PDF" && pdfFile) {
-      files.storeFile("output", pdfFile);
-      setOutputPdf(pdfFile); setStatus("PDF ready. Select PDF in Output to view or download it.");
+  // The OCR model isn't user-selectable yet (unlike the LLM summarizer above it) -- rapidocr-standard covers
+  // the common case of printed/standard-font text.
+  const OCR_MODEL_ID = "rapidocr-standard";
+
+  async function summarize(content: Blob, filename: string, operation: "llm" | "ocr" | "both", busyMessage: string) {
+    setProcessing(true); setStatus(busyMessage); setError("");
+    try {
+      const result = await api.process({
+        operation,
+        outputEntryId: "output-text",
+        outputParentId: "output",
+        outputName: "summary.txt",
+        ocrModelId: operation !== "llm" ? OCR_MODEL_ID : undefined,
+        llmModelId: operation !== "ocr" ? selectedModel : undefined,
+        content,
+        filename,
+      });
+      files.recordServerText("output", result.data);
+      setSummary(result.data);
+      setStatus("Summary ready. Select Summary in Output to view it.");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not process this.");
+      setStatus("");
+    } finally {
+      setProcessing(false);
     }
+  }
+
+  async function run() {
     setWord("");
+    if (input === "Texts") {
+      files.storeText("input", text);
+      if (!processingOptions.llm) {
+        // Nothing to run (LLM is off): keep the raw text as its own "summary", like before.
+        files.storeText("output", text);
+        setSummary(text); setStatus("Text ready. Select Summary in Output to view it.");
+        return;
+      }
+      if (!selectedModel) { setError("No summarizer model is available."); return; }
+      await summarize(new Blob([text], { type: "text/plain" }), "input.txt", "llm", "Summarizing...");
+      return;
+    }
+
+    if (!activeFile) return;
+    if (!processingOptions.ocr && !processingOptions.llm) {
+      // Neither OCR nor LLM is on: just pass the file through, like before.
+      files.storeFile("output", activeFile);
+      if (input === "Image") { setOutputImage(activeFile); setStatus("Image ready. Select Image in Output to view it."); }
+      else { setOutputPdf(activeFile); setStatus("PDF ready. Select PDF in Output to view or download it."); }
+      return;
+    }
+    if (!processingOptions.ocr) { setError("Enable OCR to extract text from an image or PDF before summarizing."); return; }
+    if (processingOptions.llm && !selectedModel) { setError("No summarizer model is available."); return; }
+
+    // The original file stays viewable in the Image/PDF output options; the extracted/summarized text is
+    // saved separately (see summarize()) and shown under the Summary output option.
+    files.storeFile("output", activeFile);
+    if (input === "Image") setOutputImage(activeFile); else setOutputPdf(activeFile);
+    const operation = processingOptions.llm ? "both" : "ocr";
+    await summarize(activeFile, activeFile.name, operation,
+      processingOptions.llm ? "Extracting text and summarizing..." : "Extracting text...");
   }
 
   return <div className="app-shell" style={{ "--background": preferences.background } as CSSProperties}>
