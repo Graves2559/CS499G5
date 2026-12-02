@@ -68,6 +68,7 @@
 .auth-notice { font-size: 13px; color: #d9b3e8; line-height: 1.5; }
 .auth-notice:empty { display: none; }
 .verification-help { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.auth-secondary-actions { display: flex; gap: 10px; margin-top: 10px; }
 .encryption-actions { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 14px; }
 .encryption-actions button:disabled { opacity: .45; cursor: not-allowed; }
 .encryption-hint { margin: 10px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }

@@ -28,10 +28,12 @@ from UserLogin.infrastructure.UserDatabaseAdapter import UserDatabaseAdapter
 from WI29_Server.application.AuthService import AuthService
 from WI29_Server.application.FileService import FileService
 from WI29_Server.application.KeyService import KeyService
+from WI29_Server.infrastructure.ConsoleEmailSender import ConsoleEmailSender
 from WI29_Server.infrastructure.MemoryStores import InMemorySessionStore, SlidingWindowLimiter
 from WI29_Server.infrastructure.MongoContentStore import MongoContentStore
 from WI29_Server.infrastructure.PostgresFileRepositories import PostgresFileIndex, PostgresFolderRepository
 from WI29_Server.infrastructure.Settings import Settings
+from WI29_Server.infrastructure.SmtpEmailSender import SmtpEmailSender
 
 
 @dataclass
@@ -78,6 +80,10 @@ def buildContainer(settings: Optional[Settings] = None) -> Container:
         InMemorySessionStore(s.sessionSeconds),
         SlidingWindowLimiter(s.loginMaxFailures, s.limitWindowSeconds),
         SlidingWindowLimiter(s.registerMaxPerWindow, s.limitWindowSeconds),
+        emailSender=(SmtpEmailSender(s.smtpHost, s.smtpPort, s.smtpUsername, s.smtpPassword,
+                                     s.smtpFromAddress, s.smtpUseTls)
+                    if s.smtpHost else ConsoleEmailSender()),
+        resendLimiter=SlidingWindowLimiter(s.resendMaxPerWindow, s.resendWindowSeconds),
         onSignedIn=files.ensureDefaultFolders,  # everyone who signs in has their default folders
     )
     keys = KeyService(userManager, vault)

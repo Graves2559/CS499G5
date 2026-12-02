@@ -25,6 +25,17 @@ class FakeHasher:
         return digest == b"hash:" + password.encode()
 
 
+class FakeEmailSender:
+    '''Records every send() instead of actually emailing anything. sent[-1].body holds the latest message, so
+    tests can pull the verification code back out of it (e.g. via a regex) the same way a real inbox would.'''
+
+    def __init__(self):
+        self.sent: List[Tuple[str, str, str]] = []  # (to, subject, body), in send() order
+
+    def send(self, to: str, subject: str, body: str) -> None:
+        self.sent.append((to, subject, body))
+
+
 class FakeUsers:
     def __init__(self):
         self.users: Dict[str, User] = {}
@@ -46,6 +57,9 @@ class FakeUsers:
 
     def update(self, username, email=None, encryptChoice=None):
         pass
+
+    def syncPendingVerification(self, user):
+        pass  # the User object already holds the pending state in memory; no separate persistence layer here
 
     def replaceSecurityQuestions(self, username, questions):
         pass  # the User object already holds the hashes in memory; no separate persistence layer here

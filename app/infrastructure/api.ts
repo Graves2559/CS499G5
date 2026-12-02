@@ -30,7 +30,13 @@ export const api: AuthGateway & FilesGateway & AIGateway = {
   },
   async logout() { await request("/api/logout", { method: "POST" }); },
   async register(username, email, password) {
-    return (await (await request("/api/register", { method: "POST", ...json({ username, email, password }) })).json()).username;
+    await request("/api/register", { method: "POST", ...json({ username, email, password }) });
+  },
+  async verifyRegistration(username, code) {
+    return (await (await request("/api/register/verify", { method: "POST", ...json({ username, code }) })).json()).username;
+  },
+  async resendRegistrationCode(username) {
+    await request("/api/register/resend", { method: "POST", ...json({ username }) });
   },
   async listEntries(): Promise<FileEntry[]> { return (await request("/api/entries")).json(); },
   async createFolder(folder) { await request("/api/folders", { method: "POST", ...json(folder) }); },

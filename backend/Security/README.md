@@ -1,6 +1,7 @@
 # Grouping of Requirements:
 1. Identity and Credentials: (RQ1, RQ2, RQ11): {Bound Email; No Google Login; Password hashing}
-        (TODO: RQ1, RQ2)
+        (DONE: RQ1 -- see WI29_Server/application/AuthService.py register()/verifyRegistration()/resendVerificationCode(),
+         UserLogin/domain/User.py requestEmailVerification()/verifyEmail(). TODO: RQ2)
 
 2. Password Recovery: (RQ3): {Password Reset via Email}
         (TODO: RQ3)

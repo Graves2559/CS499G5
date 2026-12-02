@@ -52,7 +52,9 @@ export default function Home() {
   }, []);
 
   async function signIn(username: string, password: string) { await auth.signIn(username, password); dialog.current?.close(); }
-  async function signUp(username: string, email: string, password: string) { await auth.signUp(username, email, password); dialog.current?.close(); }
+  async function signUp(username: string, email: string, password: string) { await auth.signUp(username, email, password); }
+  async function verifySignUp(username: string, code: string) { await auth.verifySignUp(username, code); dialog.current?.close(); }
+  async function resendSignUpCode(username: string) { await auth.resendSignUpCode(username); }
   async function signOut() {
     await auth.signOut();
     // Clear what the previous user had on screen
@@ -144,6 +146,8 @@ export default function Home() {
       setAuthNotice={setAuthNotice}
       onSignIn={signIn}
       onSignUp={signUp}
+      onVerifySignUp={verifySignUp}
+      onResendSignUpCode={resendSignUpCode}
     />
   </div>;
 }

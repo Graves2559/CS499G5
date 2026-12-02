@@ -31,11 +31,25 @@ class Accounts(Protocol):
 
     def setEncryptChoice(self, user: Account, encryptChoice: bool) -> None: ...
 
+    # RQ1: starts (or restarts) binding `email` to the account; returns the code to send to that address.
+    def requestEmailVerification(self, user: Account, email: str) -> str: ...
+
+    # RQ1: binds the pending email only when `code` is correct. Raises ValidationError otherwise (wrong,
+    # expired, or nothing pending).
+    def verifyEmail(self, user: Account, code: str) -> None: ...
+
     # RQ5/RQ8: sets up (or replaces) a user's security-question answers; verifies a set of candidate answers
     # (vacuously true if the user has none configured).
     def setupSecurityQuestions(self, user: Account, questionAnswers: dict) -> None: ...
 
     def verifySecurityAnswers(self, user: Account, candidateAnswers: dict) -> bool: ...
+
+
+class EmailSender(Protocol):
+    '''Sends a single plain-text email. Implemented by ConsoleEmailSender (dev: prints instead of sending) and
+    SmtpEmailSender (real SMTP).'''
+
+    def send(self, to: str, subject: str, body: str) -> None: ...
 
 
 class FolderRepository(Protocol):

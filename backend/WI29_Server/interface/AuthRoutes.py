@@ -2,8 +2,11 @@
 AuthRoutes.py
 
 HTTP routes for signing in:
-    POST  /api/login      {username (or email), password}
-    POST  /api/register   {username, email, password}   (also signs in)
+    POST  /api/login             {username (or email), password}
+    POST  /api/register          {username, email, password}   -- creates the account and emails a code (RQ1);
+                                                                    does not sign in yet
+    POST  /api/register/verify   {username, code}               -- confirms the code and signs in
+    POST  /api/register/resend   {username}                     -- sends a fresh code to the same email
     POST  /api/logout
     GET   /api/me
 Routes only translate HTTP to use-case calls and back; the rules live in the application layer.
@@ -13,7 +16,7 @@ Routes only translate HTTP to use-case calls and back; the rules live in the app
 from fastapi import APIRouter, Request, Response
 
 from WI29_Server.application.AuthService import AuthService
-from WI29_Server.interface.Schemas import LoginBody, RegisterBody
+from WI29_Server.interface.Schemas import LoginBody, RegisterBody, ResendCodeBody, VerifyRegistrationBody
 from WI29_Server.interface.Session import SESSION_COOKIE, setSessionCookie
 
 
@@ -29,8 +32,18 @@ def buildAuthRouter(auth: AuthService, sessionSeconds: int) -> APIRouter:
         return startSession(request, response, auth.login(body.username, body.password))
 
     @router.post("/api/register")
-    def register(body: RegisterBody, request: Request, response: Response):
-        return startSession(request, response, auth.register(body.username, body.email, body.password))
+    def register(body: RegisterBody):
+        auth.register(body.username, body.email, body.password)
+        return {"ok": True}
+
+    @router.post("/api/register/verify")
+    def verifyRegistration(body: VerifyRegistrationBody, request: Request, response: Response):
+        return startSession(request, response, auth.verifyRegistration(body.username, body.code))
+
+    @router.post("/api/register/resend")
+    def resendRegistrationCode(body: ResendCodeBody):
+        auth.resendVerificationCode(body.username)
+        return {"ok": True}
 
     @router.post("/api/logout")
     def logout(request: Request, response: Response):

@@ -13,6 +13,7 @@ services:
     build: 
       context: .
       dockerfile: backend/WI29_Server/Dockerfile
+    container_name: wi29-server
     ports:
       - "8000:8000"
     environment:
@@ -24,6 +25,14 @@ services:
       # The single login for now (stored hashed in the database). Change in .env; remove the user's row to re-seed.
       ADMIN_USERNAME: ${ADMIN_USERNAME:-adminUsername}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-password}
+      # Verification codes print to these logs (`docker logs wi29-server`) unless SMTP_HOST is set, in which
+      # case they are actually emailed through that server instead.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS:-}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
     depends_on:
       postgres:
         condition: service_healthy

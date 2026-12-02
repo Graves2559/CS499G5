@@ -18,11 +18,11 @@ One `docker compose up --build` starts everything:
 
 ## Accounts and saved files
 
-- Sign up in the Login dialog (username, email, password and a confirmation), then sign in with your username or email. Passwords need at least 8 characters with an uppercase letter, a lowercase letter, a number and a symbol; they are stored only as hashes. Each user sees only their own files.
+- Sign up in the Login dialog (username, email, password and a confirmation). Signing up emails a 6-digit verification code (expires in 10 minutes, 5 wrong guesses allowed, a "Resend code" button is throttled to 3 per minute); entering it signs you in. Without an `SMTP_HOST` in `.env`, codes are printed to the server logs instead of actually emailed (`docker logs wi29-server`) -- useful for local development. Sign in afterwards with your username or email. Passwords need at least 8 characters with an uppercase letter, a lowercase letter, a number and a symbol; they are stored only as hashes. Each user sees only their own files.
 - An **admin** account is created the first time the server starts: username `adminUsername`, password `password`. Change it with `ADMIN_USERNAME` / `ADMIN_PASSWORD` in `.env` before the first start. The server is reachable through a public Cloudflare tunnel, so do not keep the default password when sharing the URL.
 - When signed in, folders, uploads and text (Settings → Files) are saved: content in MongoDB, an index row per item in Postgres (`indexDB`). Signed out, files are temporary.
 - **Sorting and favorites** (Settings → Files): sort by Name, Date modified or Favorite, ascending or descending (folders always come first, as in `Sorter.py`). Use a file's ••• menu to add it to favorites; favorites show a ★ and are listed in the virtual **Favorites** folder. Only files can be favorites, and nothing can be created in Favorites. Editing a file's name or description updates its date modified; toggling a favorite does not.
-- Not connected yet: the "Image & video encryption" setting (files are stored unencrypted), and email verification and password reset.
+- Not connected yet: the "Image & video encryption" setting (files are stored unencrypted), and password reset.
 
 ## Connecting to the databases
 

@@ -19,6 +19,15 @@ class RegisterBody(BaseModel):
     password: str = Field(max_length=200)
 
 
+class VerifyRegistrationBody(BaseModel):
+    username: str = Field(max_length=64)
+    code: str = Field(max_length=10)
+
+
+class ResendCodeBody(BaseModel):
+    username: str = Field(max_length=64)
+
+
 class FolderBody(BaseModel):
     id: str
     parentId: Optional[str] = None

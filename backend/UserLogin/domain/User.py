@@ -60,6 +60,24 @@ class User:
     def getPendingEmail(self) -> Optional[str]:
         return self._pendingEmail
 
+    # The repository calls these two to carry the pending-verification state across requests: unlike the rest
+    # of User, it is not reconstructed by the repository's get() from the hash/security-question columns --
+    # a real (stateless, one-object-per-request) repository must read/write it as its own columns, or the
+    # code would always appear to expire/disappear the moment the next request builds a fresh User.
+    def getPendingVerification(self) -> Optional[tuple]:
+        '''(pendingEmail, codeHash, expiry, attempts), or None when nothing is pending. Mirrors exactly what
+        requestEmailVerification/verifyEmail just left behind, for the repository to persist as-is.'''
+        if self._pendingEmail is None:
+            return None
+        return (self._pendingEmail, self._pendingCodeHash, self._pendingExpiry, self._pendingAttempts)
+
+    def loadPendingVerification(self, pendingEmail: str, codeHash: bytes, expiry: datetime, attempts: int):
+        '''Restores pending-verification state loaded from storage. Only the repository calls this.'''
+        self._pendingEmail = pendingEmail
+        self._pendingCodeHash = codeHash
+        self._pendingExpiry = expiry
+        self._pendingAttempts = attempts
+
     # Starts binding `email` and returns the code the caller must send to that address. Any earlier pending
     # code is discarded.
     def requestEmailVerification(self, email: str, now: Optional[datetime] = None) -> str:

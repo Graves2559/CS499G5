@@ -132,6 +132,88 @@ def test_cannot_start_binding_an_email_used_by_another_account(manager):
         manager.requestEmailVerification(user, "bob@gmail.com")
 
 
+class RowBackedFakeUsers:
+    '''Unlike FakeUsers (which keeps live User objects by reference, so in-memory state "survives" purely by
+    object identity), this stores plain rows and builds a brand-new User from them on every get() -- exactly
+    like the real Postgres-backed UserDatabaseAdapter. Used to prove pending-verification state (the code,
+    its expiry, and the wrong-guess count) actually survives across what would be separate HTTP requests in
+    production, not just within a single Python object's lifetime.'''
+
+    def __init__(self):
+        self.rows = {}
+
+    def get(self, username):
+        row = self.rows.get(username)
+        if row is None:
+            return None
+        user = User(username, row["email"])
+        if row["passwordHash"]:
+            user.setPasswordHash(*row["passwordHash"])
+        if row["pending"] is not None:
+            user.loadPendingVerification(*row["pending"])
+        return user
+
+    def findUsername(self, identifier):
+        key = identifier.lower()
+        for username, row in self.rows.items():
+            if (row["email"].lower() if "@" in key else username.lower()) == key:
+                return username
+        return None
+
+    def add(self, user):
+        if self.findUsername(user.getUsername()) or self.findUsername(user.getEmail()):
+            raise ConflictError("That username or email is already in use.")
+        self.rows[user.getUsername()] = {
+            "email": user.getEmail(), "passwordHash": user.getPasswordHash() if user.hasPassword() else None,
+            "pending": user.getPendingVerification(),
+        }
+
+    def update(self, username, email=None, encryptChoice=None):
+        if email is not None:
+            self.rows[username]["email"] = email
+
+    def updatePassword(self, user):
+        self.rows[user.getUsername()]["passwordHash"] = user.getPasswordHash()
+
+    def syncPendingVerification(self, user):
+        self.rows[user.getUsername()]["pending"] = user.getPendingVerification()
+
+    def replaceSecurityQuestions(self, username, questions):
+        pass
+
+    def delete(self, username):
+        self.rows.pop(username, None)
+
+
+def test_verification_survives_being_refetched_like_separate_requests_would():
+    '''The real bug this guards against: a Postgres-backed User is rebuilt from scratch on every request, so
+    the code from requestEmailVerification must be persisted, not just held in the in-memory User object --
+    otherwise verifyEmail on the next request would always see "nothing pending", no matter the code.'''
+    manager = UserManager(RowBackedFakeUsers(), FakeHasher())
+    manager.registerUser("alice", "alice@example.com", STRONG)
+
+    requester = manager.users.get("alice")  # simulates the HTTP request that asks for a code
+    code = manager.requestEmailVerification(requester, "alice@gmail.com")
+
+    verifier = manager.users.get("alice")  # simulates the separate HTTP request that submits the code
+    assert verifier is not requester
+    manager.verifyEmail(verifier, code)
+    assert manager.users.get("alice").getEmail() == "alice@gmail.com"
+
+
+def test_wrong_guess_count_survives_being_refetched_too():
+    manager = UserManager(RowBackedFakeUsers(), FakeHasher())
+    manager.registerUser("alice", "alice@example.com", STRONG)
+    code = manager.requestEmailVerification(manager.users.get("alice"), "alice@gmail.com")
+    wrong = "000000" if code != "000000" else "111111"
+
+    for _ in range(5):
+        with pytest.raises(ValidationError, match="Wrong verification code"):
+            manager.verifyEmail(manager.users.get("alice"), wrong)  # a fresh User object every time
+    with pytest.raises(ValidationError, match="No email is waiting"):
+        manager.verifyEmail(manager.users.get("alice"), code)  # the 5 guesses above discarded it for real
+
+
 def test_security_questions_are_verified_case_and_whitespace_insensitively(manager):
     user = manager.registerUser("alice", "alice@example.com", STRONG)
     manager.setupSecurityQuestions(user, {"First pet?": "Rex", "Favorite color?": "Blue"})

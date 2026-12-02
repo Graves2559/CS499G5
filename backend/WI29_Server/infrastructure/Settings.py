@@ -25,6 +25,16 @@ class Settings:
     loginMaxFailures: int = 5
     registerMaxPerWindow: int = 10
     limitWindowSeconds: int = 60
+    resendMaxPerWindow: int = 3
+    resendWindowSeconds: int = 60
+    # Empty smtpHost means ConsoleEmailSender is used instead (prints the code; see Container.py). Set these
+    # to send real email (e.g. smtp.gmail.com:587 with an app password).
+    smtpHost: str = ""
+    smtpPort: int = 587
+    smtpUsername: str = ""
+    smtpPassword: str = ""
+    smtpFromAddress: str = ""
+    smtpUseTls: bool = True
 
     @staticmethod
     def fromEnv() -> "Settings":
@@ -40,6 +50,12 @@ class Settings:
             mongoUri=env("MONGO_URI", "mongodb://localhost:27018"),
             mongoDatabase=env("MONGO_DATABASE", "UserFiles"),
             staticDir=env("STATIC_DIR", "dist"),
+            smtpHost=env("SMTP_HOST", ""),
+            smtpPort=int(env("SMTP_PORT", "587")),
+            smtpUsername=env("SMTP_USERNAME", ""),
+            smtpPassword=env("SMTP_PASSWORD", ""),
+            smtpFromAddress=env("SMTP_FROM_ADDRESS", ""),
+            smtpUseTls=env("SMTP_USE_TLS", "true").lower() not in ("false", "0", "no"),
         )
 
     def conninfo(self, database: str) -> str:

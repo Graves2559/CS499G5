@@ -5,7 +5,12 @@ import type { AIModel, FileEntry } from "../types";
 export interface AuthGateway {
   me(): Promise<string | null>;
   login(username: string, password: string): Promise<string>;
-  register(username: string, email: string, password: string): Promise<string>;
+  // Creates the account and emails a verification code (RQ1); does not sign in yet.
+  register(username: string, email: string, password: string): Promise<void>;
+  // Confirms the code from register() and signs in.
+  verifyRegistration(username: string, code: string): Promise<string>;
+  // Sends a fresh code to the same pending email.
+  resendRegistrationCode(username: string): Promise<void>;
   logout(): Promise<void>;
 }
 

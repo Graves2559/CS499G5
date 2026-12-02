@@ -12,7 +12,9 @@ export function useAuth(gateway: AuthGateway) {
   return {
     user,
     async signIn(username: string, password: string) { setUser(await gateway.login(username, password)); },
-    async signUp(username: string, email: string, password: string) { setUser(await gateway.register(username, email, password)); },
+    async signUp(username: string, email: string, password: string) { await gateway.register(username, email, password); },
+    async verifySignUp(username: string, code: string) { setUser(await gateway.verifyRegistration(username, code)); },
+    async resendSignUpCode(username: string) { await gateway.resendRegistrationCode(username); },
     async signOut() { await gateway.logout().catch(() => {}); setUser(null); },
   };
 }
