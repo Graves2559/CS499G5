@@ -13,12 +13,8 @@ One `docker compose up --build` starts everything:
 
 ## Frontend
 
-1. Install and start **Docker Desktop**. Nothing else needs to be installed to run the stack (no local Postgres or MongoDB).
-2. Build the UI (the server image copies the `dist/` folder, which is not committed to git, so the Docker build fails without it):
-   1. Go to the **app** folder and follow the README.md instructions (Node.js >= 22.13.0, `npm install`)
-   2. From this folder (CS499G5) run: `npm run build`
-   3. Re-run `npm run build` whenever the UI changes, then `docker compose up --build`
-3. (Optional) To change passwords or ports, copy `backend/Database/.env.example` to `.env` in this folder and edit it. Without it, the defaults below are used.
+1. Install and start **Docker Desktop**. Nothing else needs to be installed to run the stack (no local Postgres, MongoDB or Node.js) — `backend/WI29_Server/Dockerfile` builds the UI itself in a `node:22-slim` stage and copies its `dist/` output into the server image, so `docker compose up --build` always ships the current frontend.
+2. (Optional) To change passwords or ports, copy `backend/Database/.env.example` to `.env` in this folder and edit it. Without it, the defaults below are used.
 
 ## Accounts and saved files
 

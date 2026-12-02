@@ -4,6 +4,10 @@ A React + TypeScript frontend, bundled and served by [Vite](https://vite.dev/).
 
 > `package.json`, `vite.config.ts`, and `index.html` live at the **repository root** (`CS499G5/`), not inside this `app/` folder — run all commands below from the repo root, not from `app/`.
 
+## SPECIAL CASE
+
+If there is any update to this remote branch, please do the installation process again. 
+
 ## Requirements
 
 - Node.js >= 22.13.0
@@ -64,6 +68,8 @@ npm start
 ```
 
 `npm run build` bundles the app into `dist/`; `npm start` (an alias for `vite preview`) serves that built output at `http://127.0.0.1:5173`.
+
+> This is only needed to preview a production build locally. `docker compose up --build` does **not** need this step — `backend/WI29_Server/Dockerfile` builds the UI itself in its own Node stage and copies the result into the server image, so Docker always serves whatever's in `app/` on each build.
 
 If port 5173 is already in use (e.g., a previous run didn't shut down cleanly):
 
