@@ -27,6 +27,7 @@ COPY backend/FolderStructure_User ./backend/FolderStructure_User
 COPY backend/UserLogin ./backend/UserLogin
 COPY backend/Security ./backend/Security
 COPY backend/WI29_Server ./backend/WI29_Server
+COPY crnn_iam_refined_checkpoint.pt ./
 COPY dist ./dist
 ENV PYTHONPATH=/app/backend
 
