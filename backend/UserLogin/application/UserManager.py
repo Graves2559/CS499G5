@@ -5,8 +5,10 @@ Use cases for user accounts: register, authenticate, edit, and remove. There is 
 README RQ2): every account signs in with its own username/email and password.
 Depends only on the domain and on the ports in Ports.py.
 '''
+import hashlib
+import hmac
 from datetime import datetime, timezone
-from typing import Callable, Optional
+from typing import Callable, List, Optional
 
 from CommonErrors.Errors import ConflictError, UnauthorizedError, ValidationError
 from UserLogin.application.Ports import PasswordHasher, UserRepository
@@ -116,26 +118,40 @@ class UserManager:
         self.users.update(user.getUsername(), encryptChoice=encryptChoice)
         user.setEncryptChoice(encryptChoice)
 
-    # RQ5/RQ8/RQ9: sets up (or replaces) the user's security-question answers, gating the half-hold removal
-    # and (Case 1 of) resetting the symmetric key. Answers are hashed (never stored in the clear); the same
-    # question text answered the same way always verifies, regardless of case/whitespace.
+    # RQ5/RQ9: sets up (or replaces) the user's security-question answers, gating the half-hold removal and
+    # (Case 1 of) resetting the symmetric key. RQ8: each question+answer is hashed (salted, scrypt -- same as
+    # passwords, RQ11), then those per-question hashes are concatenated in a fixed (sorted) order and hashed
+    # again into ONE combined verifier -- verifySecurityAnswers checks the whole submitted set at once rather
+    # than each question independently. Answers are never stored in the clear; the same question text
+    # answered the same way always verifies, regardless of case/whitespace.
     def setupSecurityQuestions(self, user: User, questionAnswers: dict):
         if not questionAnswers:
             raise ValidationError("At least one security question is required.")
         user.getSecurityQuestions().clear()
-        for question, answer in questionAnswers.items():
-            salt, answerHash = self.hasher.hash(_normalizeAnswer(answer))
+        perQuestionHashes = []
+        for question in sorted(questionAnswers):
+            salt, answerHash = self.hasher.hash(_combinedQuestionAndAnswer(question, questionAnswers[question]))
             user.setSecurityAnswerHash(question, salt, answerHash)
-        self.users.replaceSecurityQuestions(user.getUsername(), user.getSecurityQuestions())
+            perQuestionHashes.append(answerHash)
+        user.setSecurityAnswersVerifier(_combinedVerifier(perQuestionHashes))
+        self.users.replaceSecurityQuestions(user.getUsername(), user.getSecurityQuestions(),
+                                            user.getSecurityAnswersVerifier())
 
-    # True if every configured question is answered correctly (constant-time compare per question). If the
-    # user never set up any security questions, this gate is simply not in effect (vacuously true).
+    # True only if every configured question is answered correctly, checked as a single combined submission
+    # (RQ8) rather than question-by-question -- a wrong guess does not reveal which question was wrong. If
+    # the user never set up any security questions, this gate is simply not in effect (vacuously true).
     def verifySecurityAnswers(self, user: User, candidateAnswers: dict) -> bool:
-        for question, record in user.getSecurityQuestions().items():
+        questions = user.getSecurityQuestions()
+        if not questions:
+            return True
+        perQuestionHashes = []
+        for question in sorted(questions):
             candidate = candidateAnswers.get(question)
-            if candidate is None or not self.hasher.verify(_normalizeAnswer(candidate), record["salt"], record["answerHash"]):
+            if candidate is None:
                 return False
-        return True
+            salt = questions[question]["salt"]
+            perQuestionHashes.append(self.hasher.digestWithSalt(_combinedQuestionAndAnswer(question, candidate), salt))
+        return hmac.compare_digest(_combinedVerifier(perQuestionHashes), user.getSecurityAnswersVerifier())
 
     # Profile information for the user. The password is never exposed.
     def getUser(self, username: str) -> Optional[User]:
@@ -144,3 +160,14 @@ class UserManager:
 
 def _normalizeAnswer(answer: str) -> str:
     return answer.strip().lower()
+
+
+# RQ8: "the question and answer combined together" -- a null byte can never appear in either, so this cannot
+# collide two different (question, answer) pairs onto the same string.
+def _combinedQuestionAndAnswer(question: str, answer: str) -> str:
+    return f"{question}\x00{_normalizeAnswer(answer)}"
+
+
+# RQ8: H(H(q1+a1) || H(q2+a2) || ... || H(qk+ak)), the one combined verifier for the whole set of questions.
+def _combinedVerifier(perQuestionHashes: List[bytes]) -> bytes:
+    return hashlib.sha256(b"".join(perQuestionHashes)).digest()

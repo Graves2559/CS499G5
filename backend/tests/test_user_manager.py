@@ -1,3 +1,4 @@
+import hashlib
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -178,7 +179,7 @@ class RowBackedFakeUsers:
     def syncPendingVerification(self, user):
         self.rows[user.getUsername()]["pending"] = user.getPendingVerification()
 
-    def replaceSecurityQuestions(self, username, questions):
+    def replaceSecurityQuestions(self, username, questions, verifier):
         pass
 
     def delete(self, username):
@@ -243,3 +244,21 @@ def test_setup_security_questions_replaces_the_previous_set(manager):
     manager.setupSecurityQuestions(user, {"First pet?": "Rex"})
     manager.setupSecurityQuestions(user, {"Favorite color?": "Blue"})
     assert list(user.getSecurityQuestions().keys()) == ["Favorite color?"]
+
+
+def test_rq8_combined_verifier_is_the_double_hash_of_the_fixed_order_concatenation(manager, hasher):
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    manager.setupSecurityQuestions(user, {"B question": "answerB", "A question": "answerA"})
+    expected = hashlib.sha256(
+        user.getSecurityQuestions()["A question"]["answerHash"] +  # fixed (sorted) order, not insertion order
+        user.getSecurityQuestions()["B question"]["answerHash"]
+    ).digest()
+    assert user.getSecurityAnswersVerifier() == expected
+
+
+def test_rq8_one_wrong_answer_fails_the_whole_combined_check(manager):
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    manager.setupSecurityQuestions(user, {"First pet?": "Rex", "Favorite color?": "Blue", "City?": "Reno"})
+    # Two of three correct is still a full failure -- RQ8 is one combined verifier, not per-question credit.
+    assert not manager.verifySecurityAnswers(
+        user, {"First pet?": "Rex", "Favorite color?": "Blue", "City?": "wrong"})

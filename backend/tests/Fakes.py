@@ -24,6 +24,9 @@ class FakeHasher:
         self.verifyCalls += 1
         return digest == b"hash:" + password.encode()
 
+    def digestWithSalt(self, value: str, salt: bytes) -> bytes:
+        return b"hash:" + value.encode()
+
 
 class FakeEmailSender:
     '''Records every send() instead of actually emailing anything. sent[-1].body holds the latest message, so
@@ -61,7 +64,7 @@ class FakeUsers:
     def syncPendingVerification(self, user):
         pass  # the User object already holds the pending state in memory; no separate persistence layer here
 
-    def replaceSecurityQuestions(self, username, questions):
+    def replaceSecurityQuestions(self, username, questions, verifier):
         pass  # the User object already holds the hashes in memory; no separate persistence layer here
 
     def updatePassword(self, user):

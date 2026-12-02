@@ -19,7 +19,8 @@ _PENDING_VERIFICATION_MIGRATION = """
         ADD COLUMN IF NOT EXISTS pending_attempts INTEGER NOT NULL DEFAULT 0,
         ADD COLUMN IF NOT EXISTS pending_last_sent_at TIMESTAMPTZ,
         ADD COLUMN IF NOT EXISTS pending_codes_issued INTEGER NOT NULL DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS pending_window_started_at TIMESTAMPTZ
+        ADD COLUMN IF NOT EXISTS pending_window_started_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS security_answers_verifier BYTEA NOT NULL DEFAULT ''
 """
 
 
@@ -63,8 +64,10 @@ class UserDatabaseAdapter:
         try:
             with conn.transaction():
                 conn.execute(
-                    "INSERT INTO users (username, email, password_hash, encrypt_choice) VALUES (%s, %s, %s, %s)",
-                    (user.getUsername(), user.getEmail(), stored, user.getEncryptChoice()),
+                    "INSERT INTO users (username, email, password_hash, encrypt_choice, security_answers_verifier) "
+                    "VALUES (%s, %s, %s, %s, %s)",
+                    (user.getUsername(), user.getEmail(), stored, user.getEncryptChoice(),
+                     user.getSecurityAnswersVerifier()),
                 )
                 for question, qa in user.getSecurityQuestions().items():
                     conn.execute(
@@ -82,14 +85,15 @@ class UserDatabaseAdapter:
         row = conn.execute(
             "SELECT username, email, password_hash, encrypt_choice, "
             "pending_email, pending_code_hash, pending_expiry, pending_attempts, "
-            "pending_last_sent_at, pending_codes_issued, pending_window_started_at "
+            "pending_last_sent_at, pending_codes_issued, pending_window_started_at, "
+            "security_answers_verifier "
             "FROM users WHERE username = %s", (username,)
         ).fetchone()
         if row is None:
             return None
         (dbUsername, email, stored, encryptChoice,
          pendingEmail, pendingCodeHash, pendingExpiry, pendingAttempts,
-         lastSentAt, codesIssued, windowStartedAt) = row
+         lastSentAt, codesIssued, windowStartedAt, securityAnswersVerifier) = row
         user = User(dbUsername, email)
         user.setEncryptChoice(encryptChoice)
         if stored:
@@ -97,6 +101,8 @@ class UserDatabaseAdapter:
         if pendingEmail is not None or lastSentAt is not None or codesIssued:
             user.loadPendingVerification(pendingEmail, bytes(pendingCodeHash or b""), pendingExpiry,
                                          pendingAttempts, lastSentAt, codesIssued, windowStartedAt)
+        if securityAnswersVerifier:
+            user.setSecurityAnswersVerifier(bytes(securityAnswersVerifier))
         for question, salt, answerHash in conn.execute(
             "SELECT question, salt, answer_hash FROM security_questions WHERE username = %s", (username,)
         ).fetchall():
@@ -153,10 +159,11 @@ class UserDatabaseAdapter:
                  user.getUsername()),
             )
 
-    # Replaces every security question/answer-hash this user has.
-    def replaceSecurityQuestions(self, username: str, questions: dict):
+    # Replaces every security question/answer-hash this user has, plus the RQ8 combined verifier.
+    def replaceSecurityQuestions(self, username: str, questions: dict, verifier: bytes):
         conn = self.connect()
         with conn.transaction():
+            conn.execute("UPDATE users SET security_answers_verifier = %s WHERE username = %s", (verifier, username))
             conn.execute("DELETE FROM security_questions WHERE username = %s", (username,))
             for question, qa in questions.items():
                 conn.execute(

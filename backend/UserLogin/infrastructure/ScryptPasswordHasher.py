@@ -20,5 +20,8 @@ class ScryptPasswordHasher:
     def verify(self, password: str, salt: bytes, digest: bytes) -> bool:
         return hmac.compare_digest(self._digest(password, salt), digest)
 
+    def digestWithSalt(self, value: str, salt: bytes) -> bytes:
+        return self._digest(value, salt)
+
     def _digest(self, password: str, salt: bytes) -> bytes:
         return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P)

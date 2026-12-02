@@ -32,6 +32,10 @@ CREATE TABLE users (
     pending_last_sent_at      TIMESTAMPTZ,       -- RQ7: 60s must pass since this before another code is sent
     pending_codes_issued      INTEGER NOT NULL DEFAULT 0,  -- RQ7: resets once pending_window_started_at is 24h old
     pending_window_started_at TIMESTAMPTZ,
+    -- RQ8: H(H(q1+a1) || H(q2+a2) || ... || H(qk+ak)) over every configured security question, in a fixed
+    -- (sorted) order -- see UserManager.setupSecurityQuestions/verifySecurityAnswers. Empty until the user
+    -- sets up at least one security question.
+    security_answers_verifier BYTEA NOT NULL DEFAULT '',
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

@@ -30,9 +30,10 @@ class UserRepository(Protocol):
     # fresh User built by the next get() would never see the code that requestEmailVerification just issued.
     def syncPendingVerification(self, user: User) -> None: ...
 
-    # Replaces every security question/answer-hash this user has (an empty dict clears them all). Mirrors
-    # User.setSecurityAnswerHash exactly -- plaintext answers are never passed here, only their hashes.
-    def replaceSecurityQuestions(self, username: str, questions: dict) -> None: ...
+    # Replaces every security question/answer-hash this user has, plus the RQ8 combined verifier (an empty
+    # dict clears them all). Mirrors User.setSecurityAnswerHash/setSecurityAnswersVerifier exactly --
+    # plaintext answers are never passed here, only their hashes.
+    def replaceSecurityQuestions(self, username: str, questions: dict, verifier: bytes) -> None: ...
 
     def delete(self, username: str) -> None: ...
 
@@ -42,3 +43,8 @@ class PasswordHasher(Protocol):
         '''Returns (salt, digest) for the password, with a new random salt.'''
 
     def verify(self, password: str, salt: bytes, digest: bytes) -> bool: ...
+
+    # RQ8: lets a caller recompute the same digest for a *candidate* value against an *existing* salt (hash()
+    # always picks a fresh random salt, which verify() needs anyway, but RQ8's combined hash must rebuild a
+    # whole set of per-question digests under their original salts before concatenating and re-hashing them).
+    def digestWithSalt(self, value: str, salt: bytes) -> bytes: ...

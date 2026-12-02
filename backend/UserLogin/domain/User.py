@@ -35,6 +35,8 @@ class User:
 
         # question -> {"salt": bytes, "answerHash": bytes}. Empty until the user opts in.
         self.securityQuestions: dict = {}
+        # RQ8's combined double-hash (see setSecurityAnswersVerifier). Empty until security questions exist.
+        self._securityAnswersVerifier = b""
         self.encryptChoice = True
 
     def __repr__(self):
@@ -113,3 +115,11 @@ class User:
 
     def getSecurityQuestions(self) -> dict:
         return self.securityQuestions
+
+    # RQ8: the single combined verifier -- H(H(q1+a1) || H(q2+a2) || ... || H(qk+ak)) -- that
+    # verifySecurityAnswers compares against, rather than checking each question independently.
+    def setSecurityAnswersVerifier(self, verifier: bytes):
+        self._securityAnswersVerifier = verifier
+
+    def getSecurityAnswersVerifier(self) -> bytes:
+        return self._securityAnswersVerifier
