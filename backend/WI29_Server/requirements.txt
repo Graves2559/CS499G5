@@ -1,4 +1,3 @@
-
 pycloudflared
 uvicorn
 fastapi
@@ -7,3 +6,10 @@ psycopg[binary]
 pymongo
 cryptography
 argon2-cffi
+requests
+ollama
+rapidocr
+onnxruntime
+Pillow
+transformers
+torch

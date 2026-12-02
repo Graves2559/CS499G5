@@ -8,6 +8,15 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
+from AI.application.ModelCatalogService import ModelCatalogService
+from AI.application.AIWorkflowService import AIWorkflowService
+from AI.application.LLMService import LLMService
+from AI.application.OCRService import OCRService
+from AI.infrastructure.OllamaEngine import OllamaEngine
+from AI.infrastructure.OCRModelRouter import OCRModelRouter
+from AI.infrastructure.RapidOCREngine import RapidOCREngine
+from AI.infrastructure.StaticModelCatalog import StaticModelCatalog
+from AI.infrastructure.TrOCREngine import TrOCREngine
 from Security.application.EncryptionManager import EncryptionManager
 from Security.infrastructure.AesGcmCypher import AesGcmCypher
 from Security.infrastructure.InMemoryResetConfirmations import InMemoryResetConfirmations
@@ -30,6 +39,8 @@ class Container:
     auth: AuthService
     files: FileService
     keys: KeyService
+    models: ModelCatalogService
+    aiWorkflow: AIWorkflowService
 
     # The databases may still be starting when the server starts, so this retries. The web server stays up meanwhile.
     def seedAdmin(self, attempts: int = 30, delaySeconds: float = 2):
@@ -69,4 +80,12 @@ def buildContainer(settings: Optional[Settings] = None) -> Container:
         onSignedIn=files.ensureDefaultFolders,  # everyone who signs in has their default folders
     )
     keys = KeyService(userManager, vault)
-    return Container(s, auth, files, keys)
+    models = ModelCatalogService(StaticModelCatalog())
+    aiWorkflow = AIWorkflowService(
+        OCRService(OCRModelRouter({
+            "rapidocr-standard": RapidOCREngine(),
+            "trocr-handwritten": TrOCREngine(),
+        })),
+        LLMService(OllamaEngine()),
+    )
+    return Container(s, auth, files, keys, models, aiWorkflow)

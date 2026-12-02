@@ -4,10 +4,19 @@ StorageNode.py
 
 '''
 from __future__ import annotations  # for Folder instance within StorageNode
+import re
 import uuid
 
 from FolderStructure_User import config
+from FolderStructure_User.Item import Item
+from enum import Enum
 
+
+class EntryType(Enum):
+    D = 1  # Page
+    W = 2  # Chapter
+    M = 3  # Volume
+    Y = 4  # Series
 
 class StorageNode:
     def __init__(self):
@@ -74,6 +83,8 @@ class StorageNode:
 class File(StorageNode):
     def __init__(self):
         super().__init__()
+        self.entryType: EntryType = None
+        self.entryNum: int = 0
         self.data: str = ""
         self.isFavorite: bool = False
         self.date_modified: str = ""  # Added date_modified attribute for sorting by date modified
@@ -148,6 +159,20 @@ class File(StorageNode):
         self.creationTime = creationTime
         if (config.TEST_MODE): print(f"Creation time set to: {self.creationTime}")
 
+    # A file is identified by its name, entryType, and entryNum together
+    # (unlike a generic StorageNode/Folder, which is identified by name alone).
+    def __repr__(self):
+        entryTypeName = self.entryType.name if self.entryType is not None else None
+        return f"{type(self).__name__}('{self._path()}', entryType={entryTypeName}, entryNum={self.entryNum})"
+
+    def getEntryType(self)->EntryType: 
+        print(f"\nGetting entry type: {self.entryType}")
+        return self.entryType
+
+    def getEntryNum(self)->int: 
+        print(f"\nGetting entry num: {self.entryNum}")
+        return self.entryNum
+
     def getData(self)->str: 
         print(f"\nGetting data: {self.data}")
         return self.data
@@ -164,6 +189,16 @@ class File(StorageNode):
         if (config.TEST_MODE): print(f"\nSetting file name: {fileName}")
         self.name = fileName
         if (config.TEST_MODE): print(f"File name set to: {self.name}")
+
+    def setEntryType(self, entryType: EntryType): 
+        if (config.TEST_MODE): print(f"\nSetting entry type: {entryType}")
+        self.entryType = entryType
+        if (config.TEST_MODE): print(f"Entry type set to: {self.entryType}")
+
+    def setEntryNum(self, entryNum: int): 
+        if (config.TEST_MODE): print(f"\nSetting entry num: {entryNum}")
+        self.entryNum = entryNum
+        if (config.TEST_MODE): print(f"Entry num set to: {self.entryNum}")
 
     def setData(self, data: str): 
         if (config.TEST_MODE): print(f"\nSetting data: {data}")
