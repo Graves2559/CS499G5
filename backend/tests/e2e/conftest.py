@@ -4,6 +4,7 @@ conftest.py (end-to-end tests)
 Fixtures for the tests that talk to the running app. If the app is not running, these tests are skipped.
 Every user the tests create is removed afterwards (their rows in Postgres and their files in MongoDB).
 '''
+import re
 import subprocess
 import uuid
 
@@ -13,11 +14,23 @@ from Client import BASE_URL, Client
 
 POSTGRES = "UserCredentials"
 MONGO = "IMG_VID_TXT"
+WI29_SERVER = "wi29-server"
 PASSWORD = "Str0ng#Pass1"
 
 
 def _docker(*args):
     return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=60)
+
+
+def _latestVerificationCode(email: str) -> str:
+    '''Register()/resend() email a code via ConsoleEmailSender (no real SMTP is configured for this stack),
+    which prints it to the server's stdout instead of actually sending it -- so a real end-to-end test reads
+    it back from `docker logs`, the same way the cleanup helpers below already shell out to Postgres/Mongo.'''
+    logs = _docker("logs", WI29_SERVER).stdout
+    pattern = rf"--- Email to {re.escape(email)} ---.*?(\d{{6}}).*?--- end email ---"
+    matches = re.findall(pattern, logs, re.DOTALL)
+    assert matches, f"no verification email was logged for {email}"
+    return matches[-1]
 
 
 class Users:
@@ -28,9 +41,12 @@ class Users:
 
     def create(self, label: str):
         username = f"e2e{label}{uuid.uuid4().hex[:8]}"
+        email = f"{username}@example.com"
         client = Client()
-        response = client.register(username, f"{username}@example.com", PASSWORD)
+        response = client.register(username, email, PASSWORD)
         assert response.status == 200, f"could not create the test user: {response.status} {response.body[:100]}"
+        verified = client.verifyRegistration(username, _latestVerificationCode(email))
+        assert verified.status == 200, f"could not verify the test user: {verified.status} {verified.body[:100]}"
         self.created.append(username)
         return client, username
 

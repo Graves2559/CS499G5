@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Plus, Settings } from "lucide-react";
-import type { InputType, OutputType, Preferences } from "./types";
+import type { AIModel, InputType, OutputType, Preferences, ProcessingOptions } from "./types";
 import { uploadProblem } from "./domain/uploads";
 import { useFileUrl } from "./hooks/useFileUrl";
 import { useAuth } from "./application/useAuth";
@@ -16,9 +16,18 @@ import ChatSidebar from "./components/ChatSidebar";
 
 export default function Home() {
   const [input, setInput] = useState<InputType>("Image");
-  const [outputType, setOutputType] = useState<OutputType>("Summary");
+  const [outputType, setOutputType] = useState<OutputType>("Text");
   const [text, setText] = useState("");
+  const [ocrText, setOcrText] = useState("");
   const [summary, setSummary] = useState("");
+  const [models, setModels] = useState<AIModel[]>([]);
+  const [selectedModel, setSelectedModel] = useState("");
+  const [selectedOcrModel, setSelectedOcrModel] = useState("");
+  const [processingOptions, setProcessingOptions] = useState<ProcessingOptions>({
+    volume: 100,
+    pdf: false,
+    prompt: "",
+  });
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [outputImage, setOutputImage] = useState<File | null>(null);
@@ -27,6 +36,7 @@ export default function Home() {
   const [error, setError] = useState("");
   const [word, setWord] = useState("");
   const [status, setStatus] = useState("");
+  const [processing, setProcessing] = useState(false);
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const [authNotice, setAuthNotice] = useState("");
   const [preferences, setPreferences] = useState<Preferences>({ encryption: false, lossless: true, background: "#0b0610" });
@@ -50,22 +60,27 @@ export default function Home() {
     setError(""); setWord("");
   }
   useEffect(() => {
-    if (!auth.redirectError) return;
-    setAuthMode("signin"); setAuthNotice(auth.redirectError); dialog.current?.showModal();
-  }, [auth.redirectError]);
+    api.listModels().then(availableModels => {
+      setModels(availableModels);
+      setSelectedModel(availableModels.find(model => model.available && model.kind === "summarizer")?.id ?? "");
+      setSelectedOcrModel(availableModels.find(model => model.available && model.kind === "ocr")?.id ?? "");
+    }).catch(() => setError("AI models could not be loaded."));
+  }, []);
 
   async function signIn(username: string, password: string) { await auth.signIn(username, password); dialog.current?.close(); }
-  async function signUp(username: string, email: string, password: string) { await auth.signUp(username, email, password); dialog.current?.close(); }
+  async function signUp(username: string, email: string, password: string) { await auth.signUp(username, email, password); }
+  async function verifySignUp(username: string, code: string) { await auth.verifySignUp(username, code); dialog.current?.close(); }
+  async function resendSignUpCode(username: string) { await auth.resendSignUpCode(username); }
   async function signOut() {
     await auth.signOut();
     // Clear what the previous user had on screen
-    setText(""); setSummary(""); setImageFile(null); setPdfFile(null); setOutputImage(null); setOutputPdf(null);
+    setText(""); setOcrText(""); setSummary(""); setImageFile(null); setPdfFile(null); setOutputImage(null); setOutputPdf(null);
     setStatus(""); setError("");
     showSession(chats.reset());
   }
 
   const activeFile = input === "PDF" ? pdfFile : imageFile;
-  const canRun = input === "Texts" || !!activeFile;
+  const canRun = (input === "Texts" ? !!text.trim() : !!activeFile) && !processing;
 
   function chooseFile(candidate?: File) {
     if (!candidate) return;
@@ -73,24 +88,91 @@ export default function Home() {
     if (problem) { setError(problem); return; }
     if (input === "PDF") setPdfFile(candidate); else setImageFile(candidate);
     files.storeFile("input", candidate);
+    setOcrText("");
+    setSummary("");
+    setOutputType("Text");
     setError(""); setStatus("");
   }
 
-  function run() {
-    if (input === "Texts") {
-      files.storeText("input", text); files.storeText("output", text);
-      setSummary(text); setStatus("Text ready. Select Summary in Output to view it.");
-    } else if (input === "Image" && imageFile) {
-      files.storeFile("output", imageFile);
-      setOutputImage(imageFile); setStatus("Image ready. Select Image in Output to view it.");
-    } else if (input === "PDF" && pdfFile) {
-      files.storeFile("output", pdfFile);
-      setOutputPdf(pdfFile); setStatus("PDF ready. Select PDF in Output to view or download it.");
+  async function summarize(content: Blob, filename: string, operation: "llm" | "ocr" | "both", busyMessage: string) {
+    setProcessing(true); setStatus(busyMessage); setError("");
+    try {
+      const outputName = operation === "ocr" ? "ocr.txt" : "summary.txt";
+      const result = await api.process({
+        operation,
+        outputEntryId: "output-text",
+        outputParentId: "output",
+        outputName,
+        ocrModelId: operation !== "llm" ? selectedOcrModel : undefined,
+        llmModelId: operation !== "ocr" ? selectedModel : undefined,
+        content,
+        filename,
+      });
+      files.recordServerText("output", result.data, outputName);
+      if (operation === "ocr") {
+        setOcrText(result.data);
+        setSummary("");
+        setOutputType("Text");
+        setStatus("OCR complete. Click Summarize below the recognized text when ready.");
+      } else {
+        setSummary(result.data);
+        setOutputType("Summary");
+        setStatus("Summary ready.");
+      }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not process this.");
+      setStatus("");
+    } finally {
+      setProcessing(false);
     }
+  }
+
+  async function run() {
     setWord("");
-    // Save the run - MG
-    const after: ChatSession = { ...snapshot(), summary: input === "Texts" ? text : summary, outputImage: input === "Image" ? imageFile : outputImage, outputPdf: input === "PDF" ? pdfFile : outputPdf };
-    chats.commit(after, titleFor(after));
+    setError("");
+    setStatus("");
+    if (input === "Texts") {
+      files.storeText("input", text);
+      if (!selectedModel) { setError("No summarizer model is available."); return; }
+      await summarize(new Blob([text], { type: "text/plain" }), "input.txt", "llm", "Summarizing...");
+      return;
+    }
+
+    if (!activeFile) return;
+    if ((outputType === "Image" && input !== "Image") || (outputType === "PDF" && input !== "PDF")) {
+      setError("Choose the matching output type, or select Text to run OCR.");
+      return;
+    }
+    if (outputType === "Image" && input === "Image") {
+      files.storeFile("output", activeFile);
+      setOutputImage(activeFile);
+      setStatus("Image ready.");
+      return;
+    }
+    if (outputType === "PDF" && input === "PDF") {
+      files.storeFile("output", activeFile);
+      setOutputPdf(activeFile);
+      setStatus("PDF ready.");
+      return;
+    }
+    if (!selectedOcrModel) { setError("No OCR model is available."); return; }
+
+    // Keep the original file viewable while showing OCR text in the Text output option.
+    files.storeFile("output", activeFile);
+    if (input === "Image") setOutputImage(activeFile); else setOutputPdf(activeFile);
+    await summarize(activeFile, activeFile.name, "ocr", "Extracting text...");
+  }
+
+  async function summarizeOcrText() {
+    if (!ocrText.trim()) {
+      setError("Run OCR before summarizing.");
+      return;
+    }
+    if (!selectedModel) {
+      setError("No summarizer model is available.");
+      return;
+    }
+    await summarize(new Blob([ocrText], { type: "text/plain" }), "ocr.txt", "llm", "Summarizing...");
   }
 
   return <div className="app-shell" style={{ "--background": preferences.background } as CSSProperties}>
@@ -118,21 +200,38 @@ export default function Home() {
           error={error}
           status={status}
           canRun={canRun}
-          onTypeChange={type => { setInput(type); setError(""); setStatus(""); }}
+          runLabel={input === "Texts" ? "Summarize" :
+            (outputType === "Image" && input === "Image") || (outputType === "PDF" && input === "PDF")
+              ? `Show ${outputType}`
+              : "Run OCR"}
+          models={models}
+          selectedModel={selectedModel}
+          selectedOcrModel={selectedOcrModel}
+          onSelectModel={setSelectedModel}
+          onSelectOcrModel={setSelectedOcrModel}
+          processingOptions={processingOptions}
+          onProcessingOptionsChange={setProcessingOptions}
+          onTypeChange={type => { setInput(type); setOcrText(""); setSummary(""); setOutputType(type === "Texts" ? "Summary" : "Text"); setError(""); setStatus(""); }}
           onTextChange={setText}
           onFileChange={chooseFile}
-          onRemoveFile={() => { input === "PDF" ? setPdfFile(null) : setImageFile(null); setError(""); setStatus(""); }}
-          onImageError={() => { setError("This image could not be opened. Please choose another image."); setImageFile(null); }}
+          onRemoveFile={() => { input === "PDF" ? setPdfFile(null) : setImageFile(null); setOcrText(""); setSummary(""); setOutputType("Text"); setError(""); setStatus(""); }}
+          onImageError={() => { setError("This image could not be opened. Please choose another image."); setImageFile(null); setOcrText(""); setSummary(""); setOutputType("Text"); }}
           onRun={run}
         />
         <OutputPanel
           outputType={outputType}
           setOutputType={setOutputType}
           summary={summary}
+          ocrText={ocrText}
+          canSummarize={!!ocrText.trim() && !!selectedModel}
+          processing={processing}
+          onSummarize={() => { void summarizeOcrText(); }}
           outputImage={outputImage}
           outputPdf={outputPdf}
           word={word}
           setWord={setWord}
+          volume={processingOptions.volume}
+          onVolumeChange={volume => setProcessingOptions(current => ({ ...current, volume }))}
         />
       </main>
     </div>
@@ -151,6 +250,8 @@ export default function Home() {
       setAuthNotice={setAuthNotice}
       onSignIn={signIn}
       onSignUp={signUp}
+      onVerifySignUp={verifySignUp}
+      onResendSignUpCode={resendSignUpCode}
     />
   </div>;
 }

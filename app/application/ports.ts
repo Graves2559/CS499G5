@@ -1,11 +1,16 @@
 // Ports: what the application layer needs from the outside world. The infrastructure layer implements them
 // (infrastructure/api.ts); the hooks here depend only on these interfaces, never on fetch or a URL.
-import type { FileEntry } from "../types";
+import type { AIModel, FileEntry } from "../types";
 
 export interface AuthGateway {
   me(): Promise<string | null>;
   login(username: string, password: string): Promise<string>;
-  register(username: string, email: string, password: string): Promise<string>;
+  // Creates the account and emails a verification code (RQ1); does not sign in yet.
+  register(username: string, email: string, password: string): Promise<void>;
+  // Confirms the code from register() and signs in.
+  verifyRegistration(username: string, code: string): Promise<string>;
+  // Sends a fresh code to the same pending email.
+  resendRegistrationCode(username: string): Promise<void>;
   logout(): Promise<void>;
 }
 
@@ -16,4 +21,29 @@ export interface FilesGateway {
   // Creates the file, or replaces its content when the id already exists.
   putFile(id: string, parentId: string, name: string, content: Blob): Promise<void>;
   fileContent(id: string): Promise<Blob>;
+}
+
+export type AIOperation = "ocr" | "llm" | "both";
+
+export type AIProcessRequest = {
+  operation: AIOperation;
+  outputEntryId: string;
+  outputParentId: string;
+  outputName: string;
+  ocrModelId?: string;
+  llmModelId?: string;
+  content: Blob;
+  filename: string;
+};
+
+export type AIProcessResult = {
+  entryId: string;
+  name: string;
+  data: string;
+};
+
+export interface AIGateway {
+  listModels(): Promise<AIModel[]>;
+  // Runs OCR and/or LLM summarization server-side; the result is already saved as outputEntryId.
+  process(request: AIProcessRequest): Promise<AIProcessResult>;
 }

@@ -1,3 +1,6 @@
+# torch has no GPU to use inside this container, so pull the CPU-only build from PyTorch's own index instead
+# of the default PyPI wheel (which bundles full CUDA support and is often 1-2GB+ larger for no benefit here).
+--extra-index-url https://download.pytorch.org/whl/cpu
 
 pycloudflared
 uvicorn
@@ -5,4 +8,13 @@ fastapi
 python-multipart
 psycopg[binary]
 pymongo
+cryptography
+argon2-cffi
 requests
+ollama
+rapidocr
+onnxruntime
+Pillow
+PyMuPDF
+transformers
+torch

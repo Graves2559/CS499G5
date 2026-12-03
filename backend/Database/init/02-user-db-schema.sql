@@ -16,13 +16,19 @@
 CREATE TABLE users (
     username        TEXT PRIMARY KEY,               -- unique; the identifier every other table references
     email           TEXT NOT NULL UNIQUE,
-    password_hash   TEXT,                           -- hashed login credential; NOT the private key passphrase
-                                                      -- NULL for accounts that only sign in with Google
-    google_id       TEXT UNIQUE,                    -- Google's stable account id ("sub"); NULL for password-only accounts
+    password_hash   TEXT NOT NULL,                   -- hashed login credential; NOT the private key passphrase
     encrypt_choice  BOOLEAN NOT NULL DEFAULT true,   -- whether this user's journal entries get encrypted
                                                       -- (see User.py/EncryptionManager.Encrypt -- encrypt()
                                                       -- refuses when false; decrypt() persists content back
                                                       -- to plaintext_data when false, read-only when true)
+    -- Mirrors User._pendingEmail/_pendingCodeHash/_pendingExpiry/_pendingAttempts exactly (see
+    -- User.getPendingVerification/loadPendingVerification). Every HTTP request builds a fresh User from this
+    -- row, so the code/expiry/attempt-count issued by requestEmailVerification must live here, not only in
+    -- memory, or the very next request (e.g. the one verifying it) would never see it.
+    pending_email     TEXT,
+    pending_code_hash BYTEA,
+    pending_expiry    TIMESTAMPTZ,
+    pending_attempts  INTEGER NOT NULL DEFAULT 0,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
