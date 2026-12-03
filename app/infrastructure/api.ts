@@ -23,7 +23,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
 
 const json = (body: unknown): RequestInit => ({ headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-export const api: AuthGateway & FilesGateway & AIGateway = {
+export const api: AuthGateway & FilesGateway & AIGateway & { speak(text: string): Promise <Blob> } = {
   async me() { return (await (await request("/api/me")).json()).username ?? null; },
   async login(username, password) {
     return (await (await request("/api/login", { method: "POST", ...json({ username, password }) })).json()).username;
@@ -50,6 +50,9 @@ export const api: AuthGateway & FilesGateway & AIGateway = {
     form.append("file", content, name);
     await request(`/api/files/${encodeURIComponent(id)}`, { method: "PUT", body: form });
   },
+  async speak(text) {
+    return (await request("/api/ai/speech", { method: "POST", ...json({ text }) })).blob();
+  },
   async fileContent(id) { return (await request(`/api/files/${encodeURIComponent(id)}/content`)).blob(); },
   async listModels(): Promise<AIModel[]> { return (await request("/api/ai/models")).json(); },
   async process(req: AIProcessRequest): Promise<AIProcessResult> {
@@ -64,4 +67,6 @@ export const api: AuthGateway & FilesGateway & AIGateway = {
     const result = await (await request("/api/ai/process", { method: "POST", body: form })).json();
     return { entryId: result.entry_id, name: result.name, data: result.data };
   },
+
+  
 };
