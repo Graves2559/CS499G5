@@ -78,32 +78,29 @@ export default function FilesView({ files }: { files: Files }) {
     try { saveDownload(await files.contentOf(entry), entry.name); }
     catch (failure) { setNotice(failure instanceof Error ? failure.message : "Could not download this file."); }
   }
-  // Once the symmetric key is known for this session (created, or entered once below), reuse it silently --
-  // no need to ask again for every file. Encrypting specifically never needs the user to type a key at all:
-  // the first encryption on the account silently creates one (generated here, never asked for); only if a
-  // key already exists from an earlier session under a different passphrase does the guess fail, and only
-  // then do we fall back to asking. Decrypting always needs the correct existing key, so it still prompts
-  // whenever the key isn't already known this session.
+  // Encrypting never needs the user to type a key at all: the first encryption on the account silently
+  // creates one (generated here, never asked for); only if a key already exists from an earlier session
+  // under a different passphrase does the guess fail, and only then do we fall back to asking. Decrypting
+  // always shows the prompt -- it needs the correct existing key confirmed explicitly every time, even if
+  // one is already cached for the session (pre-filled below purely for convenience, not to skip asking).
   async function startKeyAction(entry: FileEntry, mode: "encrypt" | "decrypt") {
     setMenu(null);
-    const known = files.symmetricKey ?? (mode === "encrypt" ? generateSymmetricKey() : null);
-    if (known) {
-      setNotice("");
-      try {
-        if (mode === "encrypt") await files.encryptFile(entry, known);
-        else await files.decryptFile(entry, known);
-        return;
-      } catch (failure) {
-        // The remembered (or freshly generated) key might be stale/wrong for this file -- fall back to
-        // asking once more rather than failing silently.
-        setKeyValue(""); setKeyError(failure instanceof Error ? failure.message : "Could not update encryption for this file.");
-        setKeyAction({ entry, mode });
-        keyDialog.current?.showModal();
-        return;
-      }
+    if (mode === "decrypt") {
+      setKeyValue(files.symmetricKey ?? ""); setKeyError(""); setKeyAction({ entry, mode });
+      keyDialog.current?.showModal();
+      return;
     }
-    setKeyValue(""); setKeyError(""); setKeyAction({ entry, mode });
-    keyDialog.current?.showModal();
+    setNotice("");
+    const key = files.symmetricKey ?? generateSymmetricKey();
+    try {
+      await files.encryptFile(entry, key);
+    } catch (failure) {
+      // The remembered (or freshly generated) key might be stale/wrong for this file -- fall back to
+      // asking once more rather than failing silently.
+      setKeyValue(""); setKeyError(failure instanceof Error ? failure.message : "Could not encrypt this file.");
+      setKeyAction({ entry, mode });
+      keyDialog.current?.showModal();
+    }
   }
   async function submitKey(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
