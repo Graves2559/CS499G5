@@ -93,20 +93,20 @@ def test_resend_is_locked_out_after_10_codes_in_24h(auth, clock):
 
 
 def test_login_with_username_or_email(auth):
-    auth.register("alice", "alice@example.com", STRONG)
+    registerAndVerify(auth, "alice", "alice@example.com", STRONG)
     assert auth.username(auth.login("alice", STRONG)) == "alice"
     assert auth.username(auth.login("alice@example.com", STRONG)) == "alice"
 
 
 def test_wrong_password_is_unauthorized_and_unknown_user_looks_the_same(auth):
-    auth.register("alice", "alice@example.com", STRONG)
+    registerAndVerify(auth, "alice", "alice@example.com", STRONG)
     for who in ("alice", "nobody"):
         with pytest.raises(UnauthorizedError, match="Incorrect username or password"):
             auth.login(who, "wrong")
 
 
 def test_login_is_throttled_after_five_failures_and_recovers(auth, clock):
-    auth.register("alice", "alice@example.com", STRONG)
+    registerAndVerify(auth, "alice", "alice@example.com", STRONG)
     for _ in range(5):
         with pytest.raises(UnauthorizedError):
             auth.login("alice", "wrong")
@@ -117,7 +117,7 @@ def test_login_is_throttled_after_five_failures_and_recovers(auth, clock):
 
 
 def test_a_successful_login_resets_the_failures(auth):
-    auth.register("alice", "alice@example.com", STRONG)
+    registerAndVerify(auth, "alice", "alice@example.com", STRONG)
     for _ in range(4):
         with pytest.raises(UnauthorizedError):
             auth.login("alice", "wrong")

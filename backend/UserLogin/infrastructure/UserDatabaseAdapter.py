@@ -22,6 +22,22 @@ _PENDING_VERIFICATION_MIGRATION = """
         ADD COLUMN IF NOT EXISTS pending_window_started_at TIMESTAMPTZ,
         ADD COLUMN IF NOT EXISTS security_answers_verifier BYTEA NOT NULL DEFAULT ''
 """
+# RQ1 (strict): self-healing, like the migration above -- lets an existing deployment (whose empty volume
+# already ran the old 02-user-db-schema.sql) pick up pending_registrations without a `docker compose down -v`.
+_PENDING_REGISTRATIONS_MIGRATION = """
+    CREATE TABLE IF NOT EXISTS pending_registrations (
+        username                   TEXT PRIMARY KEY,
+        email                      TEXT NOT NULL,
+        password_hash              TEXT NOT NULL,
+        pending_code_hash          BYTEA NOT NULL,
+        pending_expiry             TIMESTAMPTZ NOT NULL,
+        pending_attempts           INTEGER NOT NULL DEFAULT 0,
+        pending_last_sent_at       TIMESTAMPTZ NOT NULL,
+        pending_codes_issued       INTEGER NOT NULL DEFAULT 1,
+        pending_window_started_at  TIMESTAMPTZ NOT NULL,
+        created_at                 TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+"""
 
 
 # password_hash is a TEXT column: "scrypt$<salt hex>$<hash hex>". Only the hash is stored, never the password.
@@ -47,6 +63,7 @@ class UserDatabaseAdapter:
             conn = psycopg.connect(self.connectionString, autocommit=True)
             try:
                 conn.execute(_PENDING_VERIFICATION_MIGRATION)
+                conn.execute(_PENDING_REGISTRATIONS_MIGRATION)
             except Exception:
                 conn.close()
                 raise
@@ -173,3 +190,67 @@ class UserDatabaseAdapter:
 
     def delete(self, username: str):
         self.connect().execute("DELETE FROM users WHERE username = %s", (username,))
+
+    # RQ1 (strict): overwrites any existing pending registration for this exact username (a retry after a
+    # typo'd email, or just clicking "sign up" again) -- the username/email conflict checks already ran in
+    # UserManager.beginRegistration before this is called.
+    def addPendingRegistration(self, user: User):
+        salt, passwordHash = user.getPasswordHash()
+        stored = encodePasswordHash(salt, passwordHash)
+        _, codeHash, expiry, attempts, lastSentAt, codesIssued, windowStartedAt = user.getPendingVerification()
+        self.connect().execute(
+            "INSERT INTO pending_registrations (username, email, password_hash, pending_code_hash, "
+            "pending_expiry, pending_attempts, pending_last_sent_at, pending_codes_issued, "
+            "pending_window_started_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (username) DO UPDATE SET "
+            "email = EXCLUDED.email, password_hash = EXCLUDED.password_hash, "
+            "pending_code_hash = EXCLUDED.pending_code_hash, pending_expiry = EXCLUDED.pending_expiry, "
+            "pending_attempts = EXCLUDED.pending_attempts, pending_last_sent_at = EXCLUDED.pending_last_sent_at, "
+            "pending_codes_issued = EXCLUDED.pending_codes_issued, "
+            "pending_window_started_at = EXCLUDED.pending_window_started_at",
+            (user.getUsername(), user.getEmail(), stored, codeHash, expiry, attempts, lastSentAt, codesIssued,
+             windowStartedAt),
+        )
+
+    def getPendingRegistration(self, username: str):
+        row = self.connect().execute(
+            "SELECT username, email, password_hash, pending_code_hash, pending_expiry, pending_attempts, "
+            "pending_last_sent_at, pending_codes_issued, pending_window_started_at "
+            "FROM pending_registrations WHERE username = %s", (username,)
+        ).fetchone()
+        if row is None:
+            return None
+        (dbUsername, email, stored, codeHash, expiry, attempts, lastSentAt, codesIssued, windowStartedAt) = row
+        user = User(dbUsername, email)
+        user.setPasswordHash(*decodePasswordHash(stored))
+        user.loadPendingVerification(email, bytes(codeHash), expiry, attempts, lastSentAt, codesIssued,
+                                     windowStartedAt)
+        return user
+
+    # Only matches an UNEXPIRED pending registration -- once its code has expired, the username/email is
+    # free to claim again (including by the original signup, via a fresh register()/resend).
+    def findPendingUsername(self, identifier: str):
+        column = "email" if "@" in identifier else "username"
+        row = self.connect().execute(
+            f"SELECT username FROM pending_registrations WHERE lower({column}) = lower(%s) "
+            "AND pending_expiry > now()",
+            (identifier,),
+        ).fetchone()
+        return row[0] if row else None
+
+    def syncPendingRegistration(self, user: User):
+        pending = user.getPendingVerification()
+        # A pending registration always has issue() called on it at least once (by beginRegistration), so
+        # getPendingVerification() cannot actually be None here -- but handled defensively all the same.
+        if pending is None:
+            return
+        _, codeHash, expiry, attempts, lastSentAt, codesIssued, windowStartedAt = pending
+        self.connect().execute(
+            "UPDATE pending_registrations SET pending_code_hash = %s, pending_expiry = %s, pending_attempts = %s, "
+            "pending_last_sent_at = %s, pending_codes_issued = %s, pending_window_started_at = %s "
+            "WHERE username = %s",
+            (codeHash, expiry, attempts, lastSentAt, codesIssued, windowStartedAt, user.getUsername()),
+        )
+
+    def deletePendingRegistration(self, username: str):
+        self.connect().execute("DELETE FROM pending_registrations WHERE username = %s", (username,))

@@ -10,12 +10,14 @@ no server or database. The same requirements are tested against the running app 
   9. Restart the application and verify document persistence.
  10. Attempt unauthorized access to another user's document.
 '''
+import re
+
 import pytest
 
 from CommonErrors.Errors import (
     ConflictError, NotFoundError, PayloadTooLargeError, UnauthorizedError, UnsupportedMediaError,
 )
-from Fakes import FakeContent, FakeFileIndex, FakeFolders, FakeHasher, FakeUsers
+from Fakes import FakeContent, FakeEmailSender, FakeFileIndex, FakeFolders, FakeHasher, FakeUsers
 from UserLogin.application.UserManager import UserManager
 from WI29_Server.application.AuthService import AuthService
 from WI29_Server.application.FileService import FileService
@@ -25,6 +27,15 @@ from WI29_Server.infrastructure.MemoryStores import InMemorySessionStore, Slidin
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(32))
 JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF" + bytes(range(32))
 PDF = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n"
+
+
+def registerAndVerify(auth, username: str, email: str, password: str) -> str:
+    '''register() only creates a PENDING registration and emails a code (RQ1); this plays the rest of the
+    signup out exactly like the real client would, and returns the resulting session token.'''
+    auth.register(username, email, password)
+    body = next(body for to, _, body in reversed(auth.emailSender.sent) if to == email)
+    code = re.search(r"\d{6}", body).group()
+    return auth.verifyRegistration(username, code)
 ALICE, BOB = "alice", "bob"
 
 
@@ -41,7 +52,8 @@ class App:
     def restart(self):
         self.service = FileService(self.folders, self.files, self.content)
         self.auth = AuthService(UserManager(self.users, FakeHasher()), InMemorySessionStore(3600),
-                                SlidingWindowLimiter(5, 60), SlidingWindowLimiter(50, 60))
+                                SlidingWindowLimiter(5, 60), SlidingWindowLimiter(50, 60),
+                                emailSender=FakeEmailSender())
 
 
 @pytest.fixture
@@ -154,7 +166,7 @@ def test_req09_documents_survive_a_restart(app):
 
 
 def test_req09_the_account_survives_a_restart_and_signs_in_again(app):
-    app.auth.register("alice", "alice@example.com", "Str0ng#Pass")
+    registerAndVerify(app.auth, "alice", "alice@example.com", "Str0ng#Pass")
     oldToken = app.auth.login("alice", "Str0ng#Pass")
     app.restart()
     assert app.auth.username(oldToken) is None  # sessions live in memory: signing in again is needed

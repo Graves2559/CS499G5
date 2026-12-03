@@ -37,6 +37,25 @@ class UserRepository(Protocol):
 
     def delete(self, username: str) -> None: ...
 
+    # RQ1 (strict): a signup that is never verified must leave no account behind at all, so it is stored here
+    # -- NOT in `users` -- until completeRegistration succeeds. Overwrites any existing pending registration
+    # for this exact username (a retry, e.g. after a typo'd email); raises ConflictError if the username or
+    # email is already a confirmed account, or an unexpired pending registration under a DIFFERENT username.
+    def addPendingRegistration(self, user: User) -> None: ...
+
+    # A User (password hash + pending-verification state loaded) for a pending registration, or None.
+    def getPendingRegistration(self, username: str) -> Optional[User]: ...
+
+    # Like findUsername, but only matches an UNEXPIRED pending registration -- once its code has expired, the
+    # username/email is free for anyone (including a retry under the same username) to claim again.
+    def findPendingUsername(self, identifier: str) -> Optional[str]: ...
+
+    # Persists user.getPendingVerification() for a pending (not yet confirmed) registration -- e.g. after a
+    # wrong attempt or a resend. Mirrors syncPendingVerification but for pending_registrations, not users.
+    def syncPendingRegistration(self, user: User) -> None: ...
+
+    def deletePendingRegistration(self, username: str) -> None: ...
+
 
 class PasswordHasher(Protocol):
     def hash(self, password: str) -> tuple:

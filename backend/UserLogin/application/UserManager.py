@@ -8,7 +8,7 @@ Depends only on the domain and on the ports in Ports.py.
 import hashlib
 import hmac
 from datetime import datetime, timezone
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from CommonErrors.Errors import ConflictError, UnauthorizedError, ValidationError
 from UserLogin.application.Ports import PasswordHasher, UserRepository
@@ -42,6 +42,57 @@ class UserManager:
         if self.users.findUsername(username) is not None:
             raise ConflictError("Username already exists.")
         return self._create(username, email, password)
+
+    # RQ1 (strict): does NOT create the account yet -- stores a pending registration and returns the code for
+    # the caller to email. The account only actually exists (in `users`) once completeRegistration succeeds;
+    # an abandoned or never-verified signup leaves nothing behind once its code expires.
+    def beginRegistration(self, username: str, email: str, password: str) -> str:
+        requireValidUsername(username)
+        requireValidEmail(email)
+        if self.users.findUsername(email) is not None:
+            raise ConflictError("That username or email is already in use.")
+        emailPendingOwner = self.users.findPendingUsername(email)
+        if emailPendingOwner is not None and emailPendingOwner.lower() != username.lower():
+            raise ConflictError("That username or email is already in use.")
+        if self.users.findUsername(username) is not None:
+            raise ConflictError("Username already exists.")
+        requireStrongPassword(password)
+        # Reuses an existing pending registration's own RQ7 cooldown/lockout history when retrying the same
+        # username (e.g. a typo'd email) -- a fresh User() here would silently reset it on every retry.
+        user = self.users.getPendingRegistration(username) or User(username, email)
+        user.setEmail(email)
+        user.setPasswordHash(*self.hasher.hash(password))
+        code = user.requestEmailVerification(email, now=self.clock())
+        self.users.addPendingRegistration(user)
+        return code
+
+    # RQ1 (strict): confirms the code and creates the account for the very first time -- raises
+    # ValidationError on a wrong/expired code, or when there is no such pending registration.
+    def completeRegistration(self, username: str, code: str) -> User:
+        user = self.users.getPendingRegistration(username.strip())
+        if user is None:
+            raise ValidationError("Wrong verification code.")
+        try:
+            user.verifyPendingCode(code, now=self.clock())
+        except Exception:
+            # A wrong guess must still count against the 5-attempt limit on the next request -- but on
+            # success, skip this: verify() just cleared the pending code's fields to None, and the row is
+            # about to be deleted outright below anyway, so there is nothing worth persisting.
+            self.users.syncPendingRegistration(user)
+            raise
+        self.users.add(user)
+        self.users.deletePendingRegistration(user.getUsername())
+        return user
+
+    # Returns (email, code) for a pending registration, so the caller can email a fresh one (e.g. "Resend
+    # code"). Raises ValidationError if there is no such pending registration.
+    def resendRegistrationCode(self, username: str) -> Tuple[str, str]:
+        user = self.users.getPendingRegistration(username.strip())
+        if user is None:
+            raise ValidationError("No pending registration for that account.")
+        code = user.requestEmailVerification(user.getEmail(), now=self.clock())
+        self.users.syncPendingRegistration(user)
+        return user.getEmail(), code
 
     # Creates an account if the username is free, without the password-strength rule (used to seed the admin).
     def seedUser(self, username: str, email: str, password: str):

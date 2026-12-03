@@ -23,8 +23,6 @@ class Accounts(Protocol):
     def checkNewAccount(self, username: str, email: str) -> None:
         '''Raises ValidationError / ConflictError when the username or email cannot be used.'''
 
-    def registerUser(self, username: str, email: str, password: str) -> Account: ...
-
     def seedUser(self, username: str, email: str, password: str) -> None: ...
 
     def authenticateUser(self, identifier: str, password: str) -> Optional[Account]: ...
@@ -33,12 +31,16 @@ class Accounts(Protocol):
 
     def setEncryptChoice(self, user: Account, encryptChoice: bool) -> None: ...
 
-    # RQ1: starts (or restarts) binding `email` to the account; returns the code to send to that address.
-    def requestEmailVerification(self, user: Account, email: str) -> str: ...
+    # RQ1 (strict): stores a PENDING registration (not a real account yet) and returns the code to email.
+    # Raises ValidationError/ConflictError exactly like the old instant registerUser did.
+    def beginRegistration(self, username: str, email: str, password: str) -> str: ...
 
-    # RQ1: binds the pending email only when `code` is correct. Raises ValidationError otherwise (wrong,
-    # expired, or nothing pending).
-    def verifyEmail(self, user: Account, code: str) -> None: ...
+    # RQ1 (strict): confirms the code and creates the account for the first time. Raises ValidationError on a
+    # wrong/expired code, or when there is no such pending registration.
+    def completeRegistration(self, username: str, code: str) -> Account: ...
+
+    # Returns (email, code) for a pending registration, to email a fresh code (e.g. "Resend code").
+    def resendRegistrationCode(self, username: str) -> Tuple[str, str]: ...
 
     # RQ5/RQ8: sets up (or replaces) a user's security-question answers; verifies a set of candidate answers
     # (vacuously true if the user has none configured).

@@ -53,3 +53,28 @@ CREATE TABLE security_questions (
     answer_hash  BYTEA NOT NULL,
     PRIMARY KEY (username, question)
 );
+
+-- RQ1 (strict reading): nothing goes into `users` until the email is actually bound -- a signup that is
+-- never verified (wrong email typo, abandoned, etc.) must leave no account behind at all, not just an
+-- unusable one. Holds exactly what a confirmed account needs (username, email, password hash) plus a
+-- VerificationCode slot, same shape as the one on `users` -- see UserManager.beginRegistration/
+-- completeRegistration/resendRegistrationCode. Deleted (not just marked done) once completeRegistration
+-- actually creates the row in `users`.
+CREATE TABLE pending_registrations (
+    username                   TEXT PRIMARY KEY,
+    email                      TEXT NOT NULL,
+    password_hash              TEXT NOT NULL,
+    pending_code_hash          BYTEA NOT NULL,
+    pending_expiry             TIMESTAMPTZ NOT NULL,
+    pending_attempts           INTEGER NOT NULL DEFAULT 0,
+    pending_last_sent_at       TIMESTAMPTZ NOT NULL,
+    pending_codes_issued       INTEGER NOT NULL DEFAULT 1,
+    pending_window_started_at  TIMESTAMPTZ NOT NULL,
+    created_at                 TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Only an unexpired pending registration blocks a username/email from being (re)claimed -- see
+-- UserDatabaseAdapter.findPendingUsername. Once its code has expired, anyone (including the original signup,
+-- via "resend") is free to start over on that username.
+CREATE INDEX idx_pending_registrations_username_lower ON pending_registrations (lower(username));
+CREATE INDEX idx_pending_registrations_email_lower ON pending_registrations (lower(email));
