@@ -1,5 +1,5 @@
 /* Chat history tabs */
-/* Lets page.tsx keep its original "Recent" placeholder untouched: once this component is added, the placeholder is hidden. */
+/* Lets page.tsx keep its original "Recent" placeholder */
 .workspace > .sidebar:not(.chat-sidebar) { display: none; }
 
 .chat-list { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; max-height: calc(100dvh - 150px); }
