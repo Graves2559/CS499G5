@@ -18,9 +18,12 @@ type OutputPanelProps = {
   setWord: Dispatch<SetStateAction<string>>;
   volume: number;
   onVolumeChange: (volume: number) => void;
+  onSpeak: () => void;
+  speaking: boolean;
+
 };
 
-export default function OutputPanel({ outputType, setOutputType, summary, ocrText, canSummarize, processing, onSummarize, outputImage, outputPdf, word, setWord, volume, onVolumeChange }: OutputPanelProps) {
+export default function OutputPanel({ outputType, setOutputType, summary, ocrText, canSummarize, processing, onSummarize, outputImage, outputPdf, word, setWord, volume, onVolumeChange, onSpeak, speaking }: OutputPanelProps) {
   const outputImageUrl = useFileUrl(outputImage);
   const outputPdfUrl = useFileUrl(outputPdf);
   const [defineNotice, setDefineNotice] = useState("");
@@ -64,7 +67,9 @@ export default function OutputPanel({ outputType, setOutputType, summary, ocrTex
           </div>
           <div className="output-actions">
             <div className="speech-controls" role="group" aria-label="Text to speech">
-              <button className="speech-button" type="button" aria-label="Read output aloud" title="Read output aloud">
+              <button className="speech-button" type="button" onClick={onSpeak}
+                aria-label={speaking ? "Stop reading" : "Read output aloud"}
+                title={speaking ? "Stop reading" : "Read output aloud"}>
                 {volume > 0 ? <Volume2 size={19} /> : <VolumeX size={19} />}
               </button>
               <div className="speech-volume-popover">
