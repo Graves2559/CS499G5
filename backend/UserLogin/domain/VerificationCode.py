@@ -65,6 +65,18 @@ class VerificationCode:
             raise ValidationError("Wrong verification code.")
         self.clear()
 
+    # (codeHash, expiry, attempts) for the repository to persist, or None when no code is pending.
+    def snapshot(self) -> Optional[tuple]:
+        if self._codeHash is None:
+            return None
+        return (self._codeHash, self._expiry, self._attempts)
+
+    # Restores a snapshot() loaded from storage. Only the repository calls this.
+    def restore(self, codeHash: bytes, expiry: datetime, attempts: int):
+        self._codeHash = codeHash
+        self._expiry = expiry
+        self._attempts = attempts
+
     def clear(self):
         self._codeHash = None
         self._expiry = None

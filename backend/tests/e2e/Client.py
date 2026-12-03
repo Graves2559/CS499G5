@@ -74,6 +74,12 @@ class Client:
     def register(self, username: str, email: str, password: str) -> Response:
         return self.request("POST", "/api/register", {"username": username, "email": email, "password": password})
 
+    def verifyRegistration(self, username: str, code: str) -> Response:
+        return self.request("POST", "/api/register/verify", {"username": username, "code": code})
+
+    def resendRegistrationCode(self, username: str) -> Response:
+        return self.request("POST", "/api/register/resend", {"username": username})
+
     def login(self, username: str, password: str) -> Response:
         return self.request("POST", "/api/login", {"username": username, "password": password})
 

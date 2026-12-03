@@ -1,7 +1,7 @@
 // Infrastructure: the only code that talks to the server (fetch, URLs, status codes). It implements the gateway
 // ports of the application layer, so nothing else needs to know how the server is reached.
-import type { FileEntry } from "../types";
-import type { AuthGateway, FilesGateway } from "../application/ports";
+import type { AIModel, FileEntry } from "../types";
+import type { AIGateway, AIProcessRequest, AIProcessResult, AuthGateway, FilesGateway } from "../application/ports";
 
 export class ApiError extends Error {
   status: number;
@@ -23,14 +23,20 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
 
 const json = (body: unknown): RequestInit => ({ headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-export const api: AuthGateway & FilesGateway = {
+export const api: AuthGateway & FilesGateway & AIGateway = {
   async me() { return (await (await request("/api/me")).json()).username ?? null; },
   async login(username, password) {
     return (await (await request("/api/login", { method: "POST", ...json({ username, password }) })).json()).username;
   },
   async logout() { await request("/api/logout", { method: "POST" }); },
   async register(username, email, password) {
-    return (await (await request("/api/register", { method: "POST", ...json({ username, email, password }) })).json()).username;
+    await request("/api/register", { method: "POST", ...json({ username, email, password }) });
+  },
+  async verifyRegistration(username, code) {
+    return (await (await request("/api/register/verify", { method: "POST", ...json({ username, code }) })).json()).username;
+  },
+  async resendRegistrationCode(username) {
+    await request("/api/register/resend", { method: "POST", ...json({ username }) });
   },
   async listEntries(): Promise<FileEntry[]> { return (await request("/api/entries")).json(); },
   async createFolder(folder) { await request("/api/folders", { method: "POST", ...json(folder) }); },
@@ -45,4 +51,17 @@ export const api: AuthGateway & FilesGateway = {
     await request(`/api/files/${encodeURIComponent(id)}`, { method: "PUT", body: form });
   },
   async fileContent(id) { return (await request(`/api/files/${encodeURIComponent(id)}/content`)).blob(); },
+  async listModels(): Promise<AIModel[]> { return (await request("/api/ai/models")).json(); },
+  async process(req: AIProcessRequest): Promise<AIProcessResult> {
+    const form = new FormData();
+    form.append("operation", req.operation);
+    form.append("output_entry_id", req.outputEntryId);
+    form.append("output_parent_id", req.outputParentId);
+    form.append("output_name", req.outputName);
+    if (req.ocrModelId) form.append("ocr_model_id", req.ocrModelId);
+    if (req.llmModelId) form.append("llm_model_id", req.llmModelId);
+    form.append("upload", req.content, req.filename);
+    const result = await (await request("/api/ai/process", { method: "POST", body: form })).json();
+    return { entryId: result.entry_id, name: result.name, data: result.data };
+  },
 };

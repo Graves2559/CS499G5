@@ -1,5 +1,7 @@
-import { useState, type Dispatch, type SetStateAction, type RefObject } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction, type RefObject } from "react";
 import { X } from "lucide-react";
+
+const RESEND_COOLDOWN_SECONDS = 30;
 
 type AuthModalProps = {
   dialogRef: RefObject<HTMLDialogElement | null>;
@@ -9,9 +11,11 @@ type AuthModalProps = {
   setAuthNotice: Dispatch<SetStateAction<string>>;
   onSignIn: (username: string, password: string) => Promise<void>;
   onSignUp: (username: string, email: string, password: string) => Promise<void>;
+  onVerifySignUp: (username: string, code: string) => Promise<void>;
+  onResendSignUpCode: (username: string) => Promise<void>;
 };
 
-export default function AuthModal({ dialogRef, authMode, setAuthMode, authNotice, setAuthNotice, onSignIn, onSignUp }: AuthModalProps) {
+export default function AuthModal({ dialogRef, authMode, setAuthMode, authNotice, setAuthNotice, onSignIn, onSignUp, onVerifySignUp, onResendSignUpCode }: AuthModalProps) {
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [verificationCode, setVerificationCode] = useState("");
@@ -19,24 +23,52 @@ export default function AuthModal({ dialogRef, authMode, setAuthMode, authNotice
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const resendTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => () => { if (resendTimer.current) clearInterval(resendTimer.current); }, []);
+
+  function startResendCooldown() {
+    setResendCooldown(RESEND_COOLDOWN_SECONDS);
+    if (resendTimer.current) clearInterval(resendTimer.current);
+    resendTimer.current = setInterval(() => {
+      setResendCooldown(seconds => {
+        if (seconds <= 1 && resendTimer.current) { clearInterval(resendTimer.current); resendTimer.current = null; }
+        return Math.max(0, seconds - 1);
+      });
+    }, 1000);
+  }
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (authMode === "signup" && password !== confirm) { setAuthNotice("The passwords do not match."); return; }
-    if (authMode === "signup" && signupStep === "details") {
-      setAuthNotice("");
-      setVerificationCode("");
-      setSignupStep("verification");
-      return;
-    }
-    if (authMode === "signup" && !verificationCode.trim()) { setAuthNotice("Enter your verification code."); return; }
+    if (authMode === "signup" && signupStep === "details" && password !== confirm) { setAuthNotice("The passwords do not match."); return; }
     setBusy(true); setAuthNotice("");
     try {
-      if (authMode === "signup") await onSignUp(username.trim(), email.trim(), password);
-      else await onSignIn(username.trim(), password);
-      setPassword(""); setConfirm(""); setVerificationCode(""); setSignupStep("details");
+      if (authMode === "signup" && signupStep === "details") {
+        await onSignUp(username.trim(), email.trim(), password);
+        setVerificationCode("");
+        setSignupStep("verification");
+        startResendCooldown();
+      } else if (authMode === "signup") {
+        await onVerifySignUp(username.trim(), verificationCode.trim());
+        setPassword(""); setConfirm(""); setVerificationCode(""); setSignupStep("details");
+      } else {
+        await onSignIn(username.trim(), password);
+      }
     }
     catch (failure) { setAuthNotice(failure instanceof Error ? failure.message : "Something went wrong."); }
+    finally { setBusy(false); }
+  }
+
+  async function resendCode() {
+    setBusy(true); setAuthNotice("");
+    try {
+      await onResendSignUpCode(username.trim());
+      setVerificationCode("");
+      setAuthNotice("A new code was sent.");
+      startResendCooldown();
+    }
+    catch (failure) { setAuthNotice(failure instanceof Error ? failure.message : "Could not resend the code."); }
     finally { setBusy(false); }
   }
 
@@ -50,7 +82,10 @@ export default function AuthModal({ dialogRef, authMode, setAuthMode, authNotice
           <input id="auth-verification-code" type="text" autoComplete="one-time-code" placeholder="Enter verification code" value={verificationCode} onChange={e => setVerificationCode(e.target.value)} aria-describedby="verification-help" required autoFocus />
           <small id="verification-help" className="verification-help">If the verification email is not in your inbox, check your spam or junk folder.</small>
           <button className="run-button auth-submit" type="submit" disabled={busy}>Continue</button>
-          <button className="pill" type="button" disabled={busy} onClick={() => { setSignupStep("details"); setVerificationCode(""); setAuthNotice(""); }}>Back</button>
+          <div className="auth-secondary-actions">
+            <button className="pill" type="button" disabled={busy || resendCooldown > 0} onClick={resendCode}>{resendCooldown > 0 ? `Resend code (${resendCooldown}s)` : "Resend code"}</button>
+            <button className="pill" type="button" disabled={busy} onClick={() => { setSignupStep("details"); setVerificationCode(""); setAuthNotice(""); }}>Back</button>
+          </div>
         </> : <>
         <label htmlFor="auth-username">{authMode === "signin" ? "Username or email" : "Username"}</label><input id="auth-username" type="text" autoComplete="username" placeholder={authMode === "signin" ? "Enter your username or email" : "Choose a username"} value={username} onChange={e => setUsername(e.target.value)} required />
         {authMode === "signup" && <>

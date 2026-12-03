@@ -4,6 +4,7 @@ Ports.py
 The interfaces the use cases depend on. The infrastructure layer implements them (Postgres, MongoDB, in-memory
 stores); the application layer never imports an implementation. Tests use small in-memory fakes.
 '''
+from datetime import datetime
 from typing import Any, List, Optional, Protocol, Tuple
 
 from WI29_Server.domain.Files import FileEntry, Folder
@@ -35,6 +36,13 @@ class Accounts(Protocol):
 
     def setEncryptChoice(self, user: Account, encryptChoice: bool) -> None: ...
 
+    # RQ1: starts (or restarts) binding `email` to the account; returns the code to send to that address.
+    def requestEmailVerification(self, user: Account, email: str, now: Optional[datetime] = None) -> str: ...
+
+    # RQ1: binds the pending email only when `code` is correct. Raises ValidationError otherwise (wrong,
+    # expired, or nothing pending).
+    def verifyEmail(self, user: Account, code: str) -> None: ...
+
     # RQ5/RQ8: sets up (or replaces) a user's security-question answers; verifies a set of candidate answers
     # (vacuously true if the user has none configured).
     def setupSecurityQuestions(self, user: Account, questionAnswers: dict) -> None: ...
@@ -43,7 +51,7 @@ class Accounts(Protocol):
 
     # RQ1/RQ7: binds (or rebinds) a user's email, confirmed by a code sent to it. Returns the code too (so
     # callers without a real mailer configured can still complete the flow in tests/local dev).
-    def requestEmailVerification(self, user: Account, email: str) -> str: ...
+    def requestEmailVerification(self, user: Account, email: str, now: Optional[datetime] = None) -> str: ...
 
     def verifyEmail(self, user: Account, code: str) -> None: ...
 
@@ -52,6 +60,13 @@ class Accounts(Protocol):
     def requestPhoneVerification(self, user: Account, phone: str) -> str: ...
 
     def verifyPhone(self, user: Account, code: str, probationWeeks: int) -> None: ...
+
+
+class EmailSender(Protocol):
+    '''Sends a single plain-text email. Implemented by UserLogin's ConsoleEmailSender (dev: prints instead of
+    sending) and SmtpEmailSender (real SMTP).'''
+
+    def send(self, to: str, subject: str, body: str) -> None: ...
 
 
 class FolderRepository(Protocol):

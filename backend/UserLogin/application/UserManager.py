@@ -92,6 +92,7 @@ class UserManager:
         if found is not None and found.lower() != user.getUsername().lower():
             raise ConflictError("That email is already in use.")
         code = user.requestEmailVerification(email, now)
+        self.users.syncPendingVerification(user)
         if self.emailSender:
             self.emailSender.send(email, "Your verification code",
                                   f"Your verification code is {code}. It expires in 10 minutes.")
@@ -100,7 +101,12 @@ class UserManager:
     # Binds the pending email only when the code is correct; otherwise raises ValidationError.
     def verifyEmail(self, user: User, code: str, now: Optional[datetime] = None):
         previous = user.getEmail()
-        email = user.verifyEmail(code, now)
+        try:
+            email = user.verifyEmail(code, now)
+        finally:
+            # Persists the attempt either way: a wrong guess must count against the 5-attempt limit even
+            # though `user` is a fresh object next request, and a correct one must clear the pending state.
+            self.users.syncPendingVerification(user)
         try:
             self.users.update(user.getUsername(), email=email)
         except ConflictError:

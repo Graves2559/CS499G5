@@ -26,18 +26,20 @@ class Settings:
     mongoUri: str
     mongoDatabase: str
     staticDir: str
-    # SMTP (RQ1/RQ3/RQ4 email delivery). Leave unset to fall back to logging codes to the server console
-    # instead of sending real email (e.g. local development).
-    smtpHost: Optional[str]
-    smtpPort: int
-    smtpUsername: Optional[str]
-    smtpPassword: Optional[str]
-    smtpFromAddress: str
-    smtpUseTls: bool
     sessionSeconds: int = 12 * 60 * 60
     loginMaxFailures: int = 5
     registerMaxPerWindow: int = 10
     limitWindowSeconds: int = 60
+    resendMaxPerWindow: int = 3
+    resendWindowSeconds: int = 60
+    # SMTP (RQ1/RQ3/RQ4 email delivery). Empty smtpHost means ConsoleEmailSender is used instead (prints the
+    # code; see Container.py). Set these to send real email (e.g. smtp.gmail.com:587 with an app password).
+    smtpHost: Optional[str] = None
+    smtpPort: int = 587
+    smtpUsername: Optional[str] = None
+    smtpPassword: Optional[str] = None
+    smtpFromAddress: str = "no-reply@example.com"
+    smtpUseTls: bool = True
 
     @staticmethod
     def fromEnv() -> "Settings":
@@ -58,7 +60,7 @@ class Settings:
             smtpUsername=_clean(env("SMTP_USERNAME")),
             smtpPassword=_clean(env("SMTP_PASSWORD")),
             smtpFromAddress=env("SMTP_FROM_ADDRESS", "no-reply@example.com"),
-            smtpUseTls=env("SMTP_USE_TLS", "true").lower() != "false",
+            smtpUseTls=env("SMTP_USE_TLS", "true").lower() not in ("false", "0", "no"),
         )
 
     def conninfo(self, database: str) -> str:

@@ -9,24 +9,31 @@ One `docker compose up --build` starts everything:
 | wi29-server | http://localhost:8000 | FastAPI server + the built UI |
 | UserCredentials (postgres) | localhost:5432 | Users, key records, and a small index of journal entries (metadata + `media_id`) (databases `user_db`, `keyrecord_db`, `indexDB`) |
 | IMG_VID_TXT (mongo) | localhost:27018 | Image/text/video content (GridFS, database `UserFiles`) |
+| ollama | localhost:11434 | LLM summarizer backend (see "LLM summarization" below) |
 | pgadmin | http://localhost:5050 | Postgres web GUI |
 
 ## Frontend
 
-1. Install and start **Docker Desktop**. Nothing else needs to be installed to run the stack (no local Postgres or MongoDB).
-2. Build the UI (the server image copies the `dist/` folder, which is not committed to git, so the Docker build fails without it):
-   1. Go to the **app** folder and follow the README.md instructions (Node.js >= 22.13.0, `npm install`)
-   2. From this folder (CS499G5) run: `npm run build`
-   3. Re-run `npm run build` whenever the UI changes, then `docker compose up --build`
-3. (Optional) To change passwords or ports, copy `backend/Database/.env.example` to `.env` in this folder and edit it. Without it, the defaults below are used.
+1. Install and start **Docker Desktop**. Nothing else needs to be installed to run the stack (no local Postgres, MongoDB or Node.js) — `backend/WI29_Server/Dockerfile` builds the UI itself in a `node:22-slim` stage and copies its `dist/` output into the server image, so `docker compose up --build` always ships the current frontend.
+2. (Optional) To change passwords or ports, copy `backend/Database/.env.example` to `.env` in this folder and edit it. Without it, the defaults below are used.
+
+## LLM summarization
+
+The `ollama` service runs the actual model server; `OLLAMA_PULL_MODEL` in `.env` defaults to `false` so starting the stack never triggers a large, unexpected download on its own. The summarizer returns "Ollama could not be reached" (or an empty model list) until you opt in:
+
+1. Set `OLLAMA_PULL_MODEL=true` in `.env` (see `backend/Database/.env.example`).
+2. `docker compose up -d --build ollama` once, to pull `OLLAMA_MODEL` (default `llama3.1:8b`, ~4.7GB — the first pull can take a while). It's kept afterwards in the `ollama_data` volume, so this is a one-time cost.
+3. CPU-only inference inside Docker (no GPU passthrough on Mac) is slow — expect tens of seconds per summary, not instant.
+4. To add Qwen as a selectable summarizer, run `docker compose exec ollama ollama pull qwen2.5:7b` once.
+5. In the app, select OCR and summary models in Input's gear icon (⚙). Run OCR on an image or PDF; enter text or use **Summarize** below OCR output to call the selected LLM.
 
 ## Accounts and saved files
 
-- Sign up in the Login dialog (username, email, password and a confirmation), then sign in with your username or email. Passwords need at least 8 characters with an uppercase letter, a lowercase letter, a number and a symbol; they are stored only as hashes. Each user sees only their own files.
+- Sign up in the Login dialog (username, email, password and a confirmation). Signing up emails a 6-digit verification code (expires in 10 minutes, 5 wrong guesses allowed, a "Resend code" button is throttled to 3 per minute); entering it signs you in. Without an `SMTP_HOST` in `.env`, codes are printed to the server logs instead of actually emailed (`docker logs wi29-server`) -- useful for local development. Sign in afterwards with your username or email. Passwords need at least 8 characters with an uppercase letter, a lowercase letter, a number and a symbol; they are stored only as hashes. Each user sees only their own files.
 - An **admin** account is created the first time the server starts: username `adminUsername`, password `password`. Change it with `ADMIN_USERNAME` / `ADMIN_PASSWORD` in `.env` before the first start. The server is reachable through a public Cloudflare tunnel, so do not keep the default password when sharing the URL.
 - When signed in, folders, uploads and text (Settings → Files) are saved: content in MongoDB, an index row per item in Postgres (`indexDB`). Signed out, files are temporary.
 - **Sorting and favorites** (Settings → Files): sort by Name, Date modified or Favorite, ascending or descending (folders always come first, as in `Sorter.py`). Use a file's ••• menu to add it to favorites; favorites show a ★ and are listed in the virtual **Favorites** folder. Only files can be favorites, and nothing can be created in Favorites. Editing a file's name or description updates its date modified; toggling a favorite does not.
-- Not connected yet: the "Image & video encryption" setting (files are stored unencrypted), and email verification and password reset.
+- Not connected yet: the "Image & video encryption" setting (files are stored unencrypted), and password reset.
 
 ## Connecting to the databases
 
@@ -89,7 +96,7 @@ backend/
 
 # Notes
 
-- The schema is in `backend/Database/init/`. Postgres only runs these files on an **empty** volume. After editing them, run `docker compose down -v`, then `docker compose up --build`. This deletes the stored data.
+- The schema is in `backend/Database/init/`. Postgres only runs these files on an **empty** volume. The server applies the pending-email verification column migration automatically when it connects to an existing `user_db`. Do not run `docker compose down -v` unless you intend to delete all stored database data.
 - Content in Mongo is linked to Postgres by `index_entries.media_id` (= the GridFS file `_id`). See `backend/WI29_Server/infrastructure/MongoContentStore.py` and `backend/Database/PostgresFileIndex.py`.
 - If port 5432, 27018 or 5050 is already used on your computer, change it in `.env` (`POSTGRES_PORT`, `MONGO_PORT`, `PGADMIN_PORT`) or stop the other program. Port 8000 is set in `docker-compose.yml`.
 - The default passwords (`changeme`) are for local development only.

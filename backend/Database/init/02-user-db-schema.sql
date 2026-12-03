@@ -19,8 +19,8 @@ CREATE TABLE users (
     email                         TEXT NOT NULL UNIQUE,
     phone                         TEXT UNIQUE,       -- optional (RQ14); NULL until the user binds one
     -- RQ10 Case A: a verified replacement phone number, waiting out its 2- or 4-week probation period
-    -- before it becomes `phone` -- irreversible once scheduled. Persisted (unlike the short-lived email/
-    -- phone verification codes themselves) because this genuinely has to survive weeks of requests/restarts.
+    -- before it becomes `phone` -- irreversible once scheduled. Persisted because this genuinely has to
+    -- survive weeks of requests/restarts.
     scheduled_phone               TEXT,
     scheduled_phone_effective_at  TIMESTAMPTZ,
     password_hash                 TEXT NOT NULL,     -- hashed login credential; NOT the private key passphrase
@@ -29,6 +29,14 @@ CREATE TABLE users (
                                                       -- encrypt() refuses when false; decrypt() persists
                                                       -- content back to plaintext_data when false, read-only
                                                       -- when true)
+    -- Pending email verification, as returned by User.getPendingVerification/loadPendingVerification. Every
+    -- HTTP request builds a fresh User from this row, so the code hash/expiry/attempt-count issued by
+    -- requestEmailVerification must live here, not only in memory, or the very next request (e.g. the one
+    -- verifying it) would never see it.
+    pending_email     TEXT,
+    pending_code_hash BYTEA,
+    pending_expiry    TIMESTAMPTZ,
+    pending_attempts  INTEGER NOT NULL DEFAULT 0,
     created_at                    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

@@ -1,9 +1,14 @@
 export type InputType = "Image" | "Texts" | "PDF";
-export type OutputType = "Summary" | "Image" | "PDF";
+export type OutputType = "Text" | "Summary" | "Image" | "PDF";
+
+export type AIModel = {
+  id: string;
+  name: string;
+  kind: "summarizer" | "ocr";
+  available: boolean;
+};
 
 export type ProcessingOptions = {
-  ocr: boolean;
-  llm: boolean;
   volume: number;
   pdf: boolean;
   prompt: string;
