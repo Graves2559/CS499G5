@@ -5,16 +5,14 @@ Domain entity: user information within the journaling program. Knows nothing abo
 algorithms -- it only holds the (already hashed) password, which the application layer sets and verifies.
 '''
 
-# RQ1: The email is required for account recovery and communication, and must be unique and verified.
+# RQ: The email is required for account recovery and communication, and must be unique.
 # RQ: The username cannot change after registration (every other table references it).
-# RQ11: The plaintext password is never stored; only a salted hash is kept.
-# RQ: An email is bound to the account only after the user enters the verification code sent to it.
-# RQ6/RQ14: A phone number is optional, but without one the account cannot be placed on hold (there is no
-# phone fallback to lift it) -- see canBePlacedOnHold.
-# RQ10 Case A: replacing an already-bound phone number goes through a 2- or 4-week probation period that
-# cannot be cancelled once scheduled; binding a first phone number (none was bound before) is immediate.
+# RQ: The plaintext password is never stored; only a salted hash is kept.
+# RQ1: An email is bound to the account only after the user enters the verification code sent to it.
+# RQ7: A verification code expires after 10 minutes, allows a few wrong guesses, has a resend cooldown, and
+#      locks out further codes after too many have been issued -- see VerificationCode.py.
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import Optional
 
 from CommonErrors.Errors import ValidationError
@@ -22,18 +20,33 @@ from UserLogin.domain.VerificationCode import VerificationCode
 
 
 class User:
+    MAX_SECURITY_QUESTION_ATTEMPTS = 10  # RQ6: past this, the security-question option is removed entirely
+
     def __init__(self, username: str, email: str):
         self.username = username
         self.email = email
-        self._pendingEmail: Optional[str] = None
-        self._emailCode = VerificationCode()
 
-        self.phone: Optional[str] = None
-        self._pendingPhone: Optional[str] = None
-        self._phoneCode = VerificationCode()
-        # RQ10 Case A: a verified replacement phone number waits here until its probation period elapses.
-        self._scheduledPhone: Optional[str] = None
-        self._scheduledPhoneEffectiveAt: Optional[datetime] = None
+        # Pending email-binding code (RQ1/RQ7). A single reusable VerificationCode slot -- phone
+        # verification/replacement (RQ6/RQ10) gets its own separate instance below.
+        self._emailVerification = VerificationCode()
+
+        # RQ6: binds a phone number as the fallback identity proof when security questions are forgotten (or
+        # their attempts are exhausted). The same slot is reused both to bind a NEW number (target = the new
+        # number) and to re-verify the ALREADY-bound number as a one-off identity check (requestPhoneCode
+        # below issues to self.phoneNumber, not a new target) -- mirrors how verifyPendingCode confirms
+        # control of an email without rebinding it.
+        self.phoneNumber: Optional[str] = None
+        self._phoneVerification = VerificationCode()
+
+        # RQ6: tracks WRONG security-question attempts across the account's lifetime (not just one session)
+        # -- once MAX_SECURITY_QUESTION_ATTEMPTS is reached, the security-question option is removed and only
+        # the phone fallback remains.
+        self._securityQuestionAttempts = 0
+
+        # RQ12 (half hold): while True, decrypting files, resetting the symmetric key, and changing the bound
+        # email are blocked; encrypting files, changing the phone number, and changing the password remain
+        # allowed. Lifted only via UserManager.liftAccountHold's identity gate (RQ5/RQ6).
+        self.onHold = False
 
         # Should not be stored inside the DB. Unlocks the encrypted data key.
         self.rawSymmetricKey = ""
@@ -43,6 +56,8 @@ class User:
 
         # question -> {"salt": bytes, "answerHash": bytes}. Empty until the user opts in.
         self.securityQuestions: dict = {}
+        # RQ8's combined double-hash (see setSecurityAnswersVerifier). Empty until security questions exist.
+        self._securityAnswersVerifier = b""
         self.encryptChoice = True
 
     def __repr__(self):
@@ -51,7 +66,6 @@ class User:
     def getUsername(self) -> str:
         return self.username
 
-    # ===================== Email (RQ1, RQ7) =====================
     def getEmail(self) -> str:
         return self.email
 
@@ -59,110 +73,87 @@ class User:
         self.email = email
 
     def getPendingEmail(self) -> Optional[str]:
-        return self._pendingEmail
+        return self._emailVerification.target
 
     # The repository calls these two to carry the pending-verification state across requests: unlike the rest
     # of User, it is not reconstructed by the repository's get() from the hash/security-question columns --
     # a real (stateless, one-object-per-request) repository must read/write it as its own columns, or the
-    # code would always appear to expire/disappear the moment the next request builds a fresh User.
+    # code would always appear to expire/disappear (and the RQ7 cooldown/lockout would never actually apply)
+    # the moment the next request builds a fresh User.
     def getPendingVerification(self) -> Optional[tuple]:
-        '''(pendingEmail, codeHash, expiry, attempts), or None when nothing is pending. Mirrors exactly what
+        '''(pendingEmail, codeHash, expiry, attempts, lastSentAt, codesIssued, windowStartedAt), or None when
+        nothing is pending AND no cooldown/lockout state needs to be remembered. Mirrors exactly what
         requestEmailVerification/verifyEmail just left behind, for the repository to persist as-is.'''
-        code = self._emailCode.snapshot()
-        if self._pendingEmail is None or code is None:
+        v = self._emailVerification
+        if v.target is None and v.lastSentAt is None and v.codesIssued == 0:
             return None
-        return (self._pendingEmail, *code)
+        return (v.target, v.codeHash, v.expiry, v.attempts, v.lastSentAt, v.codesIssued, v.windowStartedAt)
 
-    def loadPendingVerification(self, pendingEmail: str, codeHash: bytes, expiry: datetime, attempts: int):
+    def loadPendingVerification(self, pendingEmail: Optional[str], codeHash: bytes, expiry: Optional[datetime],
+                                attempts: int, lastSentAt: Optional[datetime] = None, codesIssued: int = 0,
+                                windowStartedAt: Optional[datetime] = None):
         '''Restores pending-verification state loaded from storage. Only the repository calls this.'''
-        self._pendingEmail = pendingEmail
-        self._emailCode.restore(codeHash, expiry, attempts)
+        self._emailVerification = VerificationCode(
+            target=pendingEmail, codeHash=codeHash, expiry=expiry, attempts=attempts,
+            lastSentAt=lastSentAt, codesIssued=codesIssued, windowStartedAt=windowStartedAt,
+        )
 
-    # Starts binding `email` and returns the code the caller must send to that address. Any earlier pending
-    # code is discarded. Raises TooManyRequestsError under RQ7's resend cooldown / 24h lockout.
+    # Starts binding `email` and returns the code the caller must send to that address (RQ1). Any earlier
+    # pending code is discarded. Raises TooManyRequestsError for the RQ7 resend cooldown/24h lockout.
     def requestEmailVerification(self, email: str, now: Optional[datetime] = None) -> str:
-        code = self._emailCode.request(now)
-        self._pendingEmail = email
-        return code
+        return self._emailVerification.issue(email, now)
+
+    # Confirms the pending code without rebinding the email (RQ3's password reset needs confirmation of
+    # control over the bound email, but is not changing it). Raises ValidationError on a wrong/expired code.
+    def verifyPendingCode(self, code: str, now: Optional[datetime] = None) -> str:
+        return self._emailVerification.verify(code, now)
 
     # Binds the pending email when `code` is correct. Raises ValidationError when the code is wrong, expired,
-    # or there is nothing to verify. The pending email is dropped whenever the code itself is (on success,
-    # on expiry, and once the attempt limit is hit) -- not on a plain wrong guess, which can still be retried.
+    # or there is nothing to verify; the pending email is dropped once it expires or the guesses run out.
     def verifyEmail(self, code: str, now: Optional[datetime] = None) -> str:
-        if self._pendingEmail is None:
-            raise ValidationError("No email is waiting to be verified. Request a verification code first.")
-        try:
-            self._emailCode.confirm(code, now)
-        except ValidationError:
-            if not self._emailCode.pending:
-                self._pendingEmail = None
-            raise
-        self.email = self._pendingEmail
-        self._pendingEmail = None
+        self.email = self.verifyPendingCode(code, now)
         return self.email
 
-    # ===================== Phone (RQ6, RQ10, RQ14) =====================
-    # Applies a due RQ10 probation change first, so callers always see the current, effective number.
-    def getPhone(self, now: Optional[datetime] = None) -> Optional[str]:
-        self._applyScheduledPhoneIfDue(now)
-        return self.phone
+    def getPhoneNumber(self) -> Optional[str]:
+        return self.phoneNumber
 
-    def getPendingPhone(self) -> Optional[str]:
-        return self._pendingPhone
+    def getPendingPhoneVerification(self) -> Optional[tuple]:
+        '''Mirrors getPendingVerification, for the repository to persist the phone VerificationCode slot.'''
+        v = self._phoneVerification
+        if v.target is None and v.lastSentAt is None and v.codesIssued == 0:
+            return None
+        return (v.target, v.codeHash, v.expiry, v.attempts, v.lastSentAt, v.codesIssued, v.windowStartedAt)
 
-    def getScheduledPhone(self) -> Optional[str]:
-        return self._scheduledPhone
+    def loadPendingPhoneVerification(self, pendingPhone: Optional[str], codeHash: bytes, expiry: Optional[datetime],
+                                      attempts: int, lastSentAt: Optional[datetime] = None, codesIssued: int = 0,
+                                      windowStartedAt: Optional[datetime] = None):
+        '''Restores pending phone-verification state loaded from storage. Only the repository calls this.'''
+        self._phoneVerification = VerificationCode(
+            target=pendingPhone, codeHash=codeHash, expiry=expiry, attempts=attempts,
+            lastSentAt=lastSentAt, codesIssued=codesIssued, windowStartedAt=windowStartedAt,
+        )
 
-    def getScheduledPhoneEffectiveAt(self) -> Optional[datetime]:
-        return self._scheduledPhoneEffectiveAt
+    # RQ6: starts binding `phoneNumber` and returns the code the caller must text to it. Raises
+    # TooManyRequestsError for the RQ7 resend cooldown/24h lockout (shared policy with email).
+    def requestPhoneVerification(self, phoneNumber: str, now: Optional[datetime] = None) -> str:
+        return self._phoneVerification.issue(phoneNumber, now)
 
-    # RQ6: account holds can only be lifted with a phone-verification fallback, so a user with no bound
-    # phone cannot be placed on hold in the first place.
-    def canBePlacedOnHold(self, now: Optional[datetime] = None) -> bool:
-        return self.getPhone(now) is not None
+    # Binds the pending phone number when `code` is correct.
+    def verifyPhoneNumber(self, code: str, now: Optional[datetime] = None) -> str:
+        self.phoneNumber = self._phoneVerification.verify(code, now)
+        return self.phoneNumber
 
-    # Starts binding `phone`. Any earlier pending code is discarded. Raises TooManyRequestsError under
-    # RQ7's resend cooldown / 24h lockout.
-    def requestPhoneVerification(self, phone: str, now: Optional[datetime] = None) -> str:
-        code = self._phoneCode.request(now)
-        self._pendingPhone = phone
-        return code
+    # RQ5/RQ6/RQ9/RQ12: re-sends a code to the ALREADY-bound phone number, as a one-off identity proof (not
+    # changing which number is bound) -- used when security questions are forgotten/locked out, in place of
+    # answering them, to reset the symmetric key, lift an account hold, or reset security questions.
+    def requestPhoneIdentityCode(self, now: Optional[datetime] = None) -> str:
+        if not self.phoneNumber:
+            raise ValidationError("No phone number is bound to this account.")
+        return self._phoneVerification.issue(self.phoneNumber, now)
 
-    # Confirms the pending phone. If this is the user's first phone number, it is bound immediately.
-    # Otherwise (RQ10 Case A) it is scheduled to replace the current one after `probationWeeks` (2 or 4) --
-    # irreversible once scheduled. Returns the bound phone (first time) or None (replacement scheduled).
-    def verifyPhone(self, code: str, probationWeeks: int = 2, now: Optional[datetime] = None) -> Optional[str]:
-        if self._pendingPhone is None:
-            raise ValidationError("No phone number is waiting to be verified. Request a verification code first.")
-        now = now or datetime.now(timezone.utc)
-        try:
-            self._phoneCode.confirm(code, now)
-        except ValidationError:
-            if not self._phoneCode.pending:
-                self._pendingPhone = None
-            raise
-        newPhone = self._pendingPhone
-        self._pendingPhone = None
-        if self.phone is None:
-            self.phone = newPhone
-            return self.phone
-        self._scheduledPhone = newPhone
-        self._scheduledPhoneEffectiveAt = now + timedelta(weeks=probationWeeks)
-        return None
-
-    # For UserDatabaseAdapter to restore persisted state after loading a User; not meant for general use.
-    def loadScheduledPhone(self, scheduledPhone: Optional[str], effectiveAt: Optional[datetime]):
-        self._scheduledPhone = scheduledPhone
-        self._scheduledPhoneEffectiveAt = effectiveAt
-
-    def _applyScheduledPhoneIfDue(self, now: Optional[datetime] = None):
-        if self._scheduledPhone is None:
-            return
-        now = now or datetime.now(timezone.utc)
-        if now >= self._scheduledPhoneEffectiveAt:
-            self.phone = self._scheduledPhone
-            self._scheduledPhone = None
-            self._scheduledPhoneEffectiveAt = None
+    # Confirms an identity-proof phone code without changing the bound number (mirrors verifyPendingCode).
+    def verifyPhoneIdentityCode(self, code: str, now: Optional[datetime] = None) -> str:
+        return self._phoneVerification.verify(code, now)
 
     def getEncryptChoice(self) -> bool:
         return self.encryptChoice
@@ -191,3 +182,45 @@ class User:
 
     def getSecurityQuestions(self) -> dict:
         return self.securityQuestions
+
+    def hasSecurityQuestions(self) -> bool:
+        return bool(self.securityQuestions)
+
+    def getSecurityQuestionAttempts(self) -> int:
+        return self._securityQuestionAttempts
+
+    def loadSecurityQuestionAttempts(self, attempts: int):
+        '''Only the repository calls this, restoring the lifetime wrong-attempt count.'''
+        self._securityQuestionAttempts = attempts
+
+    # RQ6: once this is True, the security-question option is removed entirely -- only the phone fallback
+    # (requestPhoneIdentityCode/verifyPhoneIdentityCode) can still prove identity.
+    def securityQuestionsLockedOut(self) -> bool:
+        return self._securityQuestionAttempts >= self.MAX_SECURITY_QUESTION_ATTEMPTS
+
+    def recordSecurityAnswerFailure(self):
+        self._securityQuestionAttempts += 1
+
+    # RQ9: a fresh start once security questions are successfully (re)configured.
+    def resetSecurityQuestionAttempts(self):
+        self._securityQuestionAttempts = 0
+
+    def isOnHold(self) -> bool:
+        return self.onHold
+
+    def loadOnHold(self, onHold: bool):
+        self.onHold = onHold
+
+    def placeOnHold(self):
+        self.onHold = True
+
+    def liftHold(self):
+        self.onHold = False
+
+    # RQ8: the single combined verifier -- H(H(q1+a1) || H(q2+a2) || ... || H(qk+ak)) -- that
+    # verifySecurityAnswers compares against, rather than checking each question independently.
+    def setSecurityAnswersVerifier(self, verifier: bytes):
+        self._securityAnswersVerifier = verifier
+
+    def getSecurityAnswersVerifier(self) -> bytes:
+        return self._securityAnswersVerifier

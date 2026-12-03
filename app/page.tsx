@@ -5,6 +5,7 @@ import { uploadProblem } from "./domain/uploads";
 import { useFileUrl } from "./hooks/useFileUrl";
 import { useAuth } from "./application/useAuth";
 import { useFiles } from "./application/useFiles";
+import { useSecurity } from "./application/useSecurity";
 import { api } from "./infrastructure/api";
 import InputPanel from "./components/InputPanel";
 import OutputPanel from "./components/OutputPanel";
@@ -36,13 +37,14 @@ export default function Home() {
   const [processing, setProcessing] = useState(false);
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const [authNotice, setAuthNotice] = useState("");
-  const [preferences, setPreferences] = useState<Preferences>({ encryption: false, lossless: true, background: "#0b0610" });
+  const [preferences, setPreferences] = useState<Preferences>({ lossless: true, background: "#0b0610" });
   const dialog = useRef<HTMLDialogElement>(null);
   const settingsDialog = useRef<HTMLDialogElement>(null);
 
   // The one place where the application layer is connected to the infrastructure (the server gateway).
   const auth = useAuth(api);
   const files = useFiles(api, !!auth.user, setError);
+  const security = useSecurity(api, !!auth.user);
 
   useEffect(() => {
     api.listModels().then(availableModels => {
@@ -220,6 +222,7 @@ export default function Home() {
       preferences={preferences}
       onChange={setPreferences}
       files={files}
+      security={security}
     />
     <AuthModal
       dialogRef={dialog}

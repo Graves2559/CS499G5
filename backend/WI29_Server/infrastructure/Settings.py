@@ -5,13 +5,8 @@ All configuration comes from environment variables here, in one place. Nothing e
 '''
 import os
 from dataclasses import dataclass
-from typing import Optional
 
 from psycopg.conninfo import make_conninfo
-
-
-def _clean(value: Optional[str]) -> Optional[str]:
-    return value or None
 
 
 @dataclass(frozen=True)
@@ -30,15 +25,13 @@ class Settings:
     loginMaxFailures: int = 5
     registerMaxPerWindow: int = 10
     limitWindowSeconds: int = 60
-    resendMaxPerWindow: int = 3
-    resendWindowSeconds: int = 60
-    # SMTP (RQ1/RQ3/RQ4 email delivery). Empty smtpHost means ConsoleEmailSender is used instead (prints the
-    # code; see Container.py). Set these to send real email (e.g. smtp.gmail.com:587 with an app password).
-    smtpHost: Optional[str] = None
+    # Empty smtpHost means ConsoleEmailSender is used instead (prints the code; see Container.py). Set these
+    # to send real email (e.g. smtp.gmail.com:587 with an app password).
+    smtpHost: str = ""
     smtpPort: int = 587
-    smtpUsername: Optional[str] = None
-    smtpPassword: Optional[str] = None
-    smtpFromAddress: str = "no-reply@example.com"
+    smtpUsername: str = ""
+    smtpPassword: str = ""
+    smtpFromAddress: str = ""
     smtpUseTls: bool = True
 
     @staticmethod
@@ -55,15 +48,14 @@ class Settings:
             mongoUri=env("MONGO_URI", "mongodb://localhost:27018"),
             mongoDatabase=env("MONGO_DATABASE", "UserFiles"),
             staticDir=env("STATIC_DIR", "dist"),
-            smtpHost=_clean(env("SMTP_HOST")),
+            smtpHost=env("SMTP_HOST", ""),
             smtpPort=int(env("SMTP_PORT", "587")),
-            smtpUsername=_clean(env("SMTP_USERNAME")),
-            smtpPassword=_clean(env("SMTP_PASSWORD")),
-            smtpFromAddress=env("SMTP_FROM_ADDRESS", "no-reply@example.com"),
+            smtpUsername=env("SMTP_USERNAME", ""),
+            smtpPassword=env("SMTP_PASSWORD", ""),
+            smtpFromAddress=env("SMTP_FROM_ADDRESS", ""),
             smtpUseTls=env("SMTP_USE_TLS", "true").lower() not in ("false", "0", "no"),
         )
 
     def conninfo(self, database: str) -> str:
         return make_conninfo(host=self.postgresHost, port=self.postgresPort, user=self.postgresUser,
                              password=self.postgresPassword, dbname=database)
-

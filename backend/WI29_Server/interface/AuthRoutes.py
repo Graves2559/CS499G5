@@ -7,6 +7,8 @@ HTTP routes for signing in:
                                                                     does not sign in yet
     POST  /api/register/verify   {username, code}               -- confirms the code and signs in
     POST  /api/register/resend   {username}                     -- sends a fresh code to the same email
+    POST  /api/password-reset/request   {identifier}                       -- RQ3: emails a reset code
+    POST  /api/password-reset/confirm   {identifier, code, newPassword}    -- RQ3: resets it, logs everyone out
     POST  /api/logout
     GET   /api/me
 Routes only translate HTTP to use-case calls and back; the rules live in the application layer.
@@ -16,7 +18,10 @@ Routes only translate HTTP to use-case calls and back; the rules live in the app
 from fastapi import APIRouter, Request, Response
 
 from WI29_Server.application.AuthService import AuthService
-from WI29_Server.interface.Schemas import LoginBody, RegisterBody, ResendCodeBody, VerifyRegistrationBody
+from WI29_Server.interface.Schemas import (
+    LoginBody, PasswordResetConfirmBody, PasswordResetRequestBody, RegisterBody, ResendCodeBody,
+    VerifyRegistrationBody,
+)
 from WI29_Server.interface.Session import SESSION_COOKIE, setSessionCookie
 
 
@@ -43,6 +48,18 @@ def buildAuthRouter(auth: AuthService, sessionSeconds: int) -> APIRouter:
     @router.post("/api/register/resend")
     def resendRegistrationCode(body: ResendCodeBody):
         auth.resendVerificationCode(body.username)
+        return {"ok": True}
+
+    # RQ3: always the same response, whether or not `identifier` matches an account -- the account's
+    # existence is never revealed through this route.
+    @router.post("/api/password-reset/request")
+    def requestPasswordReset(body: PasswordResetRequestBody):
+        auth.requestPasswordReset(body.identifier)
+        return {"message": "If an account exists for that username or email, a reset code has been sent to it."}
+
+    @router.post("/api/password-reset/confirm")
+    def confirmPasswordReset(body: PasswordResetConfirmBody):
+        auth.resetPassword(body.identifier, body.code, body.newPassword)
         return {"ok": True}
 
     @router.post("/api/logout")

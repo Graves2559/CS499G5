@@ -63,20 +63,14 @@ The backend follows clean architecture: source code dependencies only point inwa
 ```
 backend/
   CommonErrors/    shared kernel: the errors every layer can raise (no HTTP knowledge)
-  Database/        Postgres adapters shared by every context: UserDatabaseAdapter, KeyRecordDatabaseAdapter,
-                   StorageFolderDatabaseAdapter, PostgresFileIndex (one class per file, wired in Container.py)
   UserLogin/       accounts
     domain/          User entity, account rules (valid username/email, password strength)
     application/     UserManager (register, authenticate, edit) + Ports (UserRepository, PasswordHasher)
-    infrastructure/  ScryptPasswordHasher
-  Security/        a user's symmetric-key encryption (envelope-encrypted dataKey, reset cases, RQ4 gating)
-    domain/          KeyRecord, EncryptedFile, PendingConfirmation
-    application/     KeyManager, HelpDesk, EncryptionManager (facade) + Ports (Cypher, KeyRecordRepository)
-    infrastructure/  Cypher (AES-256-GCM + Argon2id), InMemoryResetConfirmations
+    infrastructure/  UserDatabaseAdapter (Postgres), ScryptPasswordHasher
   WI29_Server/     files, sessions, HTTP
     domain/          Folder / FileEntry, naming and file-type rules, size limit
-    application/     FileService, AuthService, KeyService + Ports (repositories, content store, sessions, vault)
-    infrastructure/  MongoDB content store, in-memory sessions/limiters, Settings
+    application/     FileService, AuthService + Ports (repositories, content store, sessions)
+    infrastructure/  Postgres repositories, MongoDB content store, in-memory sessions/limiters, Settings
     interface/       FastAPI routers, request schemas, the error-to-HTTP-status mapping
     Container.py     composition root: the only place that builds the concrete classes
     httpAPI.py       builds the FastAPI app from the container; main.py starts uvicorn + the Cloudflare tunnel
@@ -97,7 +91,7 @@ backend/
 # Notes
 
 - The schema is in `backend/Database/init/`. Postgres only runs these files on an **empty** volume. The server applies the pending-email verification column migration automatically when it connects to an existing `user_db`. Do not run `docker compose down -v` unless you intend to delete all stored database data.
-- Content in Mongo is linked to Postgres by `index_entries.media_id` (= the GridFS file `_id`). See `backend/WI29_Server/infrastructure/MongoContentStore.py` and `backend/Database/PostgresFileIndex.py`.
+- Content in Mongo is linked to Postgres by `index_entries.media_id` (= the GridFS file `_id`). See `backend/WI29_Server/infrastructure/MongoContentStore.py` and `PostgresFileRepositories.py`.
 - If port 5432, 27018 or 5050 is already used on your computer, change it in `.env` (`POSTGRES_PORT`, `MONGO_PORT`, `PGADMIN_PORT`) or stop the other program. Port 8000 is set in `docker-compose.yml`.
 - The default passwords (`changeme`) are for local development only.
 

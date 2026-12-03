@@ -33,13 +33,11 @@ COPY backend/WI29_Server/requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
 
 
-# The backend is a set of packages under /app/backend: CommonErrors (shared errors), Database (Postgres
-# adapters), AI (OCR/LLM workflows), FolderStructure_User (the File/Folder domain objects AI operates on),
-# UserLogin (accounts), Security (encryption keys) and WI29_Server (files, sessions, HTTP). Each bounded
-# context has domain / application / infrastructure layers; Database holds the concrete adapters every
-# context's infrastructure layer is wired to through Container.py.
+# The backend is a set of packages under /app/backend: CommonErrors (shared errors), AI (OCR/LLM
+# workflows), FolderStructure_User (the File/Folder domain objects AI operates on), UserLogin (accounts),
+# Security (encryption keys) and WI29_Server (files, sessions, HTTP). Each bounded context has domain /
+# application / infrastructure layers.
 COPY backend/CommonErrors ./backend/CommonErrors
-COPY backend/Database ./backend/Database
 COPY backend/AI ./backend/AI
 COPY backend/FolderStructure_User ./backend/FolderStructure_User
 COPY backend/UserLogin ./backend/UserLogin

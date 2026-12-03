@@ -1,5 +1,5 @@
 -- 05-storage-folders-schema.sql
--- Schema for StorageFolderDatabaseAdapter (backend/Database/StorageFolderDatabaseAdapter.py).
+-- Schema for StorageFolderDatabaseAdapter (backend/Security/Database.py).
 -- Mirrors Folder (backend/Journaling/StorageNode.py): a self-referencing
 -- tree of folders per user.
 --

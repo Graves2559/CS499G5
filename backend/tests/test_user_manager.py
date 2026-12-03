@@ -1,9 +1,10 @@
+import hashlib
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from CommonErrors.Errors import ConflictError, UnauthorizedError, ValidationError
-from Fakes import FakeEmailSender, FakeHasher, FakeSmsSender, FakeUsers
+from CommonErrors.Errors import ConflictError, TooManyRequestsError, UnauthorizedError, ValidationError
+from Fakes import Clock, FakeHasher, FakeUsers
 from UserLogin.application.UserManager import UserManager
 from UserLogin.domain.User import User
 
@@ -21,24 +22,104 @@ def hasher():
 
 
 @pytest.fixture
-def emailSender():
-    return FakeEmailSender()
+def manager(users, hasher):
+    return UserManager(users, hasher)
 
 
 @pytest.fixture
-def smsSender():
-    return FakeSmsSender()
+def clock():
+    return Clock()
 
 
 @pytest.fixture
-def manager(users, hasher, emailSender, smsSender):
-    return UserManager(users, hasher, emailSender=emailSender, smsSender=smsSender)
+def tickingManager(users, hasher, clock):
+    '''A manager whose clock can be advanced (clock.now += ...), for tests exercising RQ7's resend
+    cooldown/lockout without real sleeps.'''
+    return UserManager(users, hasher, clock=lambda: datetime.fromtimestamp(clock.now, tz=timezone.utc))
 
 
 def test_register_stores_the_account_with_a_password_hash(manager, users):
     user = manager.registerUser("alice", "alice@example.com", STRONG)
     assert user.hasPassword()
     assert users.get("alice") is user
+
+
+def test_begin_registration_does_not_create_the_account_until_verified(manager, users):
+    manager.beginRegistration("alice", "alice@example.com", STRONG)
+    assert users.get("alice") is None  # RQ1 (strict): not in `users` yet
+    assert "alice" in users.pending
+
+
+def test_complete_registration_creates_the_account_and_clears_the_pending_row(manager, users):
+    code = manager.beginRegistration("alice", "alice@example.com", STRONG)
+    user = manager.completeRegistration("alice", code)
+    assert users.get("alice") is user
+    assert user.hasPassword()
+    assert "alice" not in users.pending
+
+
+def test_wrong_code_does_not_create_the_account(manager, users):
+    code = manager.beginRegistration("alice", "alice@example.com", STRONG)
+    wrong = "000000" if code != "000000" else "111111"
+    with pytest.raises(ValidationError, match="Wrong verification code"):
+        manager.completeRegistration("alice", wrong)
+    assert users.get("alice") is None  # still nothing in `users`
+    assert "alice" in users.pending  # the pending registration survives a wrong guess, for a retry
+
+
+def test_a_wrong_guess_then_the_correct_code_still_completes_registration():
+    '''Regression test: a real Postgres pending_registrations row has NOT NULL columns for the code/expiry,
+    so completeRegistration must not try to persist the "cleared" (all-None) state that a *successful*
+    verify leaves behind -- only a genuinely wrong guess needs to persist anything (the incremented attempt
+    count). RowBackedFakeUsers (not FakeUsers) is used here since it rebuilds a fresh User on every call,
+    the same way the real adapter does, so this exercises the actual code path that re-fetches between calls.'''
+    manager = UserManager(RowBackedFakeUsers(), FakeHasher())
+    code = manager.beginRegistration("alice", "alice@example.com", STRONG)
+    wrong = "000000" if code != "000000" else "111111"
+    with pytest.raises(ValidationError, match="Wrong verification code"):
+        manager.completeRegistration("alice", wrong)
+    user = manager.completeRegistration("alice", code)  # must not raise
+    assert manager.users.get("alice").getEmail() == user.getEmail() == "alice@example.com"
+
+
+def test_begin_registration_rejects_an_email_already_pending_under_a_different_username(manager):
+    manager.beginRegistration("alice", "alice@example.com", STRONG)
+    with pytest.raises(ConflictError):
+        manager.beginRegistration("alice2", "alice@example.com", STRONG)  # same email, different username
+
+
+def test_begin_registration_allows_retrying_the_same_username(tickingManager, users, clock):
+    '''A typo'd email, or just clicking "sign up" again -- overwrites the earlier pending attempt rather
+    than conflicting, since nothing was ever actually created for it. The RQ7 cooldown still applies (this
+    is a resend in all but name), so the retry needs to be past it.'''
+    tickingManager.beginRegistration("alice", "alice@typo.com", STRONG)
+    clock.now += 61
+    code = tickingManager.beginRegistration("alice", "alice@example.com", STRONG)  # corrected email
+    user = tickingManager.completeRegistration("alice", code)
+    assert user.getEmail() == "alice@example.com"
+    assert users.get("alice") is user
+
+
+def test_begin_registration_rejects_a_username_or_email_already_confirmed(manager):
+    manager.registerUser("bob", "bob@example.com", STRONG)
+    with pytest.raises(ConflictError):
+        manager.beginRegistration("anyone", "bob@example.com", STRONG)
+    with pytest.raises(ConflictError):
+        manager.beginRegistration("bob", "new@example.com", STRONG)
+
+
+def test_resend_registration_code_returns_a_fresh_code_for_the_same_email(tickingManager, users, clock):
+    tickingManager.beginRegistration("alice", "alice@example.com", STRONG)
+    clock.now += 61
+    email, code = tickingManager.resendRegistrationCode("alice")
+    assert email == "alice@example.com"
+    user = tickingManager.completeRegistration("alice", code)
+    assert users.get("alice") is user
+
+
+def test_resend_registration_code_for_an_unknown_username_fails(manager):
+    with pytest.raises(ValidationError, match="No pending registration"):
+        manager.resendRegistrationCode("nobody")
 
 
 @pytest.mark.parametrize("username,email,message", [
@@ -122,7 +203,7 @@ def test_code_is_discarded_after_too_many_wrong_guesses(manager):
     for _ in range(5):
         with pytest.raises(ValidationError, match="Wrong verification code"):
             manager.verifyEmail(user, wrong)
-    with pytest.raises(ValidationError, match="No email is waiting"):
+    with pytest.raises(ValidationError, match="No code is waiting"):
         manager.verifyEmail(user, code)
 
 
@@ -151,6 +232,7 @@ class RowBackedFakeUsers:
 
     def __init__(self):
         self.rows = {}
+        self.pendingRows = {}
 
     def get(self, username):
         row = self.rows.get(username)
@@ -178,7 +260,7 @@ class RowBackedFakeUsers:
             "pending": user.getPendingVerification(),
         }
 
-    def update(self, username, email=None, encryptChoice=None):
+    def update(self, username, email=None, encryptChoice=None, onHold=None):
         if email is not None:
             self.rows[username]["email"] = email
 
@@ -188,11 +270,49 @@ class RowBackedFakeUsers:
     def syncPendingVerification(self, user):
         self.rows[user.getUsername()]["pending"] = user.getPendingVerification()
 
-    def replaceSecurityQuestions(self, username, questions):
+    def syncPhoneVerification(self, user):
+        pass
+
+    def updateSecurityQuestionAttempts(self, username, attempts):
+        pass
+
+    def replaceSecurityQuestions(self, username, questions, verifier):
         pass
 
     def delete(self, username):
         self.rows.pop(username, None)
+
+    def addPendingRegistration(self, user):
+        self.pendingRows[user.getUsername()] = {
+            "email": user.getEmail(), "passwordHash": user.getPasswordHash(),
+            "pending": user.getPendingVerification(),
+        }
+
+    def getPendingRegistration(self, username):
+        row = self.pendingRows.get(username)
+        if row is None:
+            return None
+        user = User(username, row["email"])
+        user.setPasswordHash(*row["passwordHash"])
+        user.loadPendingVerification(*row["pending"])
+        return user
+
+    def findPendingUsername(self, identifier):
+        now = datetime.now(timezone.utc)
+        key = identifier.lower()
+        for username, row in self.pendingRows.items():
+            expiry = row["pending"][2] if row["pending"] else None
+            if expiry is None or expiry <= now:
+                continue
+            if (row["email"].lower() if "@" in key else username.lower()) == key:
+                return username
+        return None
+
+    def syncPendingRegistration(self, user):
+        self.pendingRows[user.getUsername()]["pending"] = user.getPendingVerification()
+
+    def deletePendingRegistration(self, username):
+        self.pendingRows.pop(username, None)
 
 
 def test_verification_survives_being_refetched_like_separate_requests_would():
@@ -220,7 +340,7 @@ def test_wrong_guess_count_survives_being_refetched_too():
     for _ in range(5):
         with pytest.raises(ValidationError, match="Wrong verification code"):
             manager.verifyEmail(manager.users.get("alice"), wrong)  # a fresh User object every time
-    with pytest.raises(ValidationError, match="No email is waiting"):
+    with pytest.raises(ValidationError, match="No code is waiting"):
         manager.verifyEmail(manager.users.get("alice"), code)  # the 5 guesses above discarded it for real
 
 
@@ -255,94 +375,60 @@ def test_setup_security_questions_replaces_the_previous_set(manager):
     assert list(user.getSecurityQuestions().keys()) == ["Favorite color?"]
 
 
-# ---- RQ1/RQ7: binding an email actually emails the code ---------------------------------------------------
-
-def test_requesting_email_verification_sends_the_code_by_email(manager, emailSender):
+def test_rq8_combined_verifier_is_the_double_hash_of_the_fixed_order_concatenation(manager, hasher):
     user = manager.registerUser("alice", "alice@example.com", STRONG)
-    code = manager.requestEmailVerification(user, "alice@gmail.com")
-    assert len(emailSender.sent) == 1
-    to, subject, body = emailSender.sent[0]
-    assert to == "alice@gmail.com" and code in body
+    manager.setupSecurityQuestions(user, {"B question": "answerB", "A question": "answerA"})
+    expected = hashlib.sha256(
+        user.getSecurityQuestions()["A question"]["answerHash"] +  # fixed (sorted) order, not insertion order
+        user.getSecurityQuestions()["B question"]["answerHash"]
+    ).digest()
+    assert user.getSecurityAnswersVerifier() == expected
 
 
-def test_no_email_is_sent_without_an_email_sender_configured(users, hasher):
-    manager = UserManager(users, hasher)  # no emailSender/smsSender configured
+def test_rq8_one_wrong_answer_fails_the_whole_combined_check(manager):
     user = manager.registerUser("alice", "alice@example.com", STRONG)
-    code = manager.requestEmailVerification(user, "alice@gmail.com")
-    manager.verifyEmail(user, code)
-    assert user.getEmail() == "alice@gmail.com"
+    manager.setupSecurityQuestions(user, {"First pet?": "Rex", "Favorite color?": "Blue", "City?": "Reno"})
+    # Two of three correct is still a full failure -- RQ8 is one combined verifier, not per-question credit.
+    assert not manager.verifySecurityAnswers(
+        user, {"First pet?": "Rex", "Favorite color?": "Blue", "City?": "wrong"})
 
 
-# ---- RQ6/RQ14: binding a phone (always optional) is texted the code ----------------------------------------
-
-def test_first_phone_number_is_bound_immediately_and_texted(manager, smsSender):
+def test_binding_a_phone_number_requires_the_correct_code(manager):
     user = manager.registerUser("alice", "alice@example.com", STRONG)
-    assert user.getPhone() is None  # optional: never required
-    code = manager.requestPhoneVerification(user, "+1 555-123-4567")
-    assert len(smsSender.sent) == 1
-    to, body = smsSender.sent[0]
-    assert to == "+15551234567" and code in body
-    manager.verifyPhone(user, code)
-    assert user.getPhone() == "+15551234567"
+    code = manager.requestPhoneVerification(user, "+15551234567")
+    with pytest.raises(ValidationError, match="Wrong verification code"):
+        manager.verifyPhoneNumber(user, "000000")
+    manager.verifyPhoneNumber(user, code)
+    assert user.getPhoneNumber() == "+15551234567"
 
 
-def test_a_second_phone_number_is_scheduled_not_bound_immediately(manager):
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+def test_requesting_a_phone_identity_code_without_a_bound_phone_fails(manager):
     user = manager.registerUser("alice", "alice@example.com", STRONG)
-    manager.verifyPhone(user, manager.requestPhoneVerification(user, "+15551234567", now=now), now=now)
-    later = now + timedelta(minutes=2)
-    code = manager.requestPhoneVerification(user, "+15559876543", now=later)
-    manager.verifyPhone(user, code, probationWeeks=2, now=later)
-    assert user.getPhone(now=later) == "+15551234567"  # unchanged until the probation period elapses
-    assert user.getScheduledPhone() == "+15559876543"
-    assert user.getScheduledPhoneEffectiveAt() is not None
+    with pytest.raises(ValidationError, match="No phone number is bound"):
+        manager.requestPhoneIdentityCode(user)
 
 
-def test_cannot_bind_a_phone_number_already_used_by_another_account(manager):
-    bob = manager.registerUser("bob", "bob@example.com", STRONG)
-    manager.verifyPhone(bob, manager.requestPhoneVerification(bob, "+15551234567"))
-    alice = manager.registerUser("alice", "alice@example.com", STRONG)
-    with pytest.raises(ConflictError):
-        manager.requestPhoneVerification(alice, "+15551234567")
+def test_verify_identity_with_phone_code_does_not_touch_security_question_attempts(tickingManager, clock):
+    user = tickingManager.registerUser("alice", "alice@example.com", STRONG)
+    tickingManager.setupSecurityQuestions(user, {"First pet?": "Rex"})
+    bindCode = tickingManager.requestPhoneVerification(user, "+15551234567")
+    tickingManager.verifyPhoneNumber(user, bindCode)
+    clock.now += 61
+    identityCode = tickingManager.requestPhoneIdentityCode(user)
+    tickingManager.verifyIdentity(user, phoneCode=identityCode)
+    assert user.getSecurityQuestionAttempts() == 0
 
 
-def test_invalid_probation_weeks_is_rejected(manager):
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+def test_verify_identity_dead_end_without_security_questions_or_phone(manager):
     user = manager.registerUser("alice", "alice@example.com", STRONG)
-    manager.verifyPhone(user, manager.requestPhoneVerification(user, "+15551234567", now=now), now=now)
-    later = now + timedelta(minutes=2)
-    code = manager.requestPhoneVerification(user, "+15559876543", now=later)
-    with pytest.raises(ValidationError, match="probation period"):
-        manager.verifyPhone(user, code, probationWeeks=3, now=later)
+    with pytest.raises(ValidationError, match="cannot be recovered"):
+        manager.verifyIdentity(user)
 
 
-def test_invalid_phone_number_is_rejected(manager):
+def test_place_and_lift_account_hold(manager):
     user = manager.registerUser("alice", "alice@example.com", STRONG)
-    with pytest.raises(ValidationError, match="valid phone"):
-        manager.requestPhoneVerification(user, "not-a-phone")
-
-
-def test_account_cannot_be_held_without_a_bound_phone(manager):
-    user = manager.registerUser("alice", "alice@example.com", STRONG)
-    assert not user.canBePlacedOnHold()
-    manager.verifyPhone(user, manager.requestPhoneVerification(user, "+15551234567"))
-    assert user.canBePlacedOnHold()
-
-
-# ---- RQ10 Case A: a due scheduled phone replacement is applied (and persisted) on load ----------------------
-
-def test_scheduled_phone_replacement_is_applied_once_its_probation_period_is_due(manager, users):
-    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    user = manager.registerUser("alice", "alice@example.com", STRONG)
-    manager.verifyPhone(user, manager.requestPhoneVerification(user, "+15551234567", now=start), now=start)
-
-    # Schedule the replacement well in the past (relative to the real clock) so its 2-week probation is
-    # already over -- getUser() (which uses the real clock) should then apply it.
-    scheduledAt = start + timedelta(minutes=2)
-    code = manager.requestPhoneVerification(user, "+15559876543", now=scheduledAt)
-    manager.verifyPhone(user, code, probationWeeks=2, now=scheduledAt)
-    assert user.getScheduledPhone() == "+15559876543"
-
-    reloaded = manager.getUser("alice")
-    assert reloaded.getPhone() == "+15559876543"
-    assert reloaded.getScheduledPhone() is None
+    assert not user.isOnHold()
+    manager.placeAccountOnHold(user)
+    assert user.isOnHold()
+    manager.liftAccountHold(user)
+    assert not user.isOnHold()

@@ -28,6 +28,16 @@ class ResendCodeBody(BaseModel):
     username: str = Field(max_length=64)
 
 
+class PasswordResetRequestBody(BaseModel):
+    identifier: str = Field(max_length=200)  # username or email
+
+
+class PasswordResetConfirmBody(BaseModel):
+    identifier: str = Field(max_length=200)
+    code: str = Field(max_length=10)
+    newPassword: str = Field(max_length=200)
+
+
 class FolderBody(BaseModel):
     id: str
     parentId: Optional[str] = None
@@ -60,6 +70,10 @@ class GenerateRecoveryCodeBody(BaseModel):
     passphrase: str = Field(max_length=500)
 
 
+class CreateKeyBody(BaseModel):
+    passphrase: str = Field(max_length=500)
+
+
 class RecoverWithCodeBody(BaseModel):
     confirmationCode: str = Field(max_length=10)
     recoveryCode: str = Field(max_length=200)
@@ -75,18 +89,29 @@ class RotateKeyBody(BaseModel):
     symmetricKey: str = Field(max_length=500)
 
 
-class RequestEmailVerificationBody(BaseModel):
-    email: str = Field(max_length=200)
+class PhoneNumberBody(BaseModel):
+    phoneNumber: str = Field(max_length=20)
 
 
-class VerifyCodeBody(BaseModel):
+class PhoneCodeBody(BaseModel):
     code: str = Field(max_length=10)
 
 
-class RequestPhoneVerificationBody(BaseModel):
-    phone: str = Field(max_length=20)
+class LiftHoldBody(BaseModel):
+    confirmationCode: str = Field(max_length=10)
+    securityAnswers: Optional[Dict[str, str]] = None
+    phoneCode: Optional[str] = Field(default=None, max_length=10)
 
 
-class VerifyPhoneBody(BaseModel):
-    code: str = Field(max_length=10)
-    probationWeeks: int = 2
+class ResetSecurityQuestionsBody(BaseModel):
+    confirmationCode: str = Field(max_length=10)
+    newQuestions: Dict[str, str] = Field(max_length=10)
+    securityAnswers: Optional[Dict[str, str]] = None
+    phoneCode: Optional[str] = Field(default=None, max_length=10)
+
+
+class ResetSymmetricKeyBody(BaseModel):
+    confirmationCode: str = Field(max_length=10)
+    newPassphrase: str = Field(max_length=500)
+    securityAnswers: Optional[Dict[str, str]] = None
+    phoneCode: Optional[str] = Field(default=None, max_length=10)

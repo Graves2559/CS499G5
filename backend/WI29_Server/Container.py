@@ -8,10 +8,6 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
-from Database.KeyRecordDatabaseAdapter import KeyRecordDatabaseAdapter
-from Database.PostgresFileIndex import PostgresFileIndex
-from Database.StorageFolderDatabaseAdapter import StorageFolderDatabaseAdapter
-from Database.UserDatabaseAdapter import UserDatabaseAdapter
 from AI.application.ModelCatalogService import ModelCatalogService
 from AI.application.AIWorkflowService import AIWorkflowService
 from AI.application.LLMService import LLMService
@@ -25,17 +21,21 @@ from AI.infrastructure.TrOCREngine import TrOCREngine
 from Security.application.EncryptionManager import EncryptionManager
 from Security.infrastructure.Cypher import Cypher
 from Security.infrastructure.InMemoryResetConfirmations import InMemoryResetConfirmations
+from Security.infrastructure.KeyRecordDatabaseAdapter import KeyRecordDatabaseAdapter
 from UserLogin.application.UserManager import UserManager
-from UserLogin.infrastructure.ConsoleEmailSender import ConsoleEmailSender
-from UserLogin.infrastructure.ConsoleSmsSender import ConsoleSmsSender
 from UserLogin.infrastructure.ScryptPasswordHasher import ScryptPasswordHasher
-from UserLogin.infrastructure.SmtpEmailSender import SmtpEmailSender
+from UserLogin.infrastructure.UserDatabaseAdapter import UserDatabaseAdapter
 from WI29_Server.application.AuthService import AuthService
 from WI29_Server.application.FileService import FileService
 from WI29_Server.application.KeyService import KeyService
+from WI29_Server.application.Ports import SmsSender
+from WI29_Server.infrastructure.ConsoleEmailSender import ConsoleEmailSender
+from WI29_Server.infrastructure.ConsoleSmsSender import ConsoleSmsSender
 from WI29_Server.infrastructure.MemoryStores import InMemorySessionStore, SlidingWindowLimiter
 from WI29_Server.infrastructure.MongoContentStore import MongoContentStore
+from WI29_Server.infrastructure.PostgresFileRepositories import PostgresFileIndex, PostgresFolderRepository
 from WI29_Server.infrastructure.Settings import Settings
+from WI29_Server.infrastructure.SmtpEmailSender import SmtpEmailSender
 
 
 @dataclass
@@ -44,10 +44,9 @@ class Container:
     auth: AuthService
     files: FileService
     keys: KeyService
-    # Shared with KeyRoutes (RQ4's confirmation email) -- UserManager uses the same instance for RQ1/RQ3.
-    emailSender: object
     models: ModelCatalogService
     aiWorkflow: AIWorkflowService
+    smsSender: SmsSender
 
     # The databases may still be starting when the server starts, so this retries. The web server stays up meanwhile.
     def seedAdmin(self, attempts: int = 30, delaySeconds: float = 2):
@@ -67,22 +66,14 @@ class Container:
 def buildContainer(settings: Optional[Settings] = None) -> Container:
     s = settings or Settings.fromEnv()
 
-    # Falls back to logging codes to the server console when SMTP isn't configured (e.g. local dev).
-    emailSender = (
-        SmtpEmailSender(s.smtpHost, s.smtpPort, s.smtpUsername, s.smtpPassword, s.smtpFromAddress, s.smtpUseTls)
-        if s.smtpHost else ConsoleEmailSender()
-    )
-    # AuthService is the one that emails verification codes (registration, resend and profile email changes),
-    # so UserManager gets no emailSender -- otherwise every code would be sent twice.
-    userManager = UserManager(UserDatabaseAdapter(s.conninfo("user_db")), ScryptPasswordHasher(),
-                              smsSender=ConsoleSmsSender())
+    userManager = UserManager(UserDatabaseAdapter(s.conninfo("user_db")), ScryptPasswordHasher())
     # EncryptionManager (Security's facade) is the SymmetricKeyVault port's real implementation -- it is
     # passed in directly (structural typing) rather than through a WI29_Server-specific adapter class.
     vault = EncryptionManager(
         KeyRecordDatabaseAdapter(s.conninfo("keyrecord_db")), Cypher(), InMemoryResetConfirmations(),
     )
     files = FileService(
-        StorageFolderDatabaseAdapter(s.conninfo("indexDB")),
+        PostgresFolderRepository(s.conninfo("indexDB")),
         PostgresFileIndex(s.conninfo("indexDB")),
         MongoContentStore(s.mongoUri, s.mongoDatabase),
         vault=vault,
@@ -92,11 +83,15 @@ def buildContainer(settings: Optional[Settings] = None) -> Container:
         InMemorySessionStore(s.sessionSeconds),
         SlidingWindowLimiter(s.loginMaxFailures, s.limitWindowSeconds),
         SlidingWindowLimiter(s.registerMaxPerWindow, s.limitWindowSeconds),
-        emailSender=emailSender,
-        resendLimiter=SlidingWindowLimiter(s.resendMaxPerWindow, s.resendWindowSeconds),
+        emailSender=(SmtpEmailSender(s.smtpHost, s.smtpPort, s.smtpUsername, s.smtpPassword,
+                                     s.smtpFromAddress, s.smtpUseTls)
+                    if s.smtpHost else ConsoleEmailSender()),
         onSignedIn=files.ensureDefaultFolders,  # everyone who signs in has their default folders
     )
     keys = KeyService(userManager, vault)
+    # RQ6: no real SMS provider is configured yet -- prints to the server logs instead, mirroring
+    # ConsoleEmailSender until a real provider (e.g. Twilio) is wired in the same way SmtpEmailSender was.
+    smsSender = ConsoleSmsSender()
     models = ModelCatalogService(StaticModelCatalog())
     aiWorkflow = AIWorkflowService(
         OCRService(OCRModelRouter({
@@ -106,4 +101,4 @@ def buildContainer(settings: Optional[Settings] = None) -> Container:
         })),
         LLMService(OllamaEngine()),
     )
-    return Container(s, auth, files, keys, emailSender, models, aiWorkflow)
+    return Container(s, auth, files, keys, models, aiWorkflow, smsSender)

@@ -1,25 +1,19 @@
 # Grouping of Requirements:
 1. Identity and Credentials: (RQ1, RQ2, RQ11): {Bound Email; No Google Login; Password hashing}
-        (DONE: RQ1, RQ2, RQ11)
+        (DONE: RQ1 -- see WI29_Server/application/AuthService.py register()/verifyRegistration()/resendVerificationCode(),
+         UserLogin/domain/User.py requestEmailVerification()/verifyEmail(). TODO: RQ2)
 
 2. Password Recovery: (RQ3): {Password Reset via Email}
         (TODO: RQ3)
 
 3. Account Hold and Prevention of Hijacking: (RQ4, RQ10): {Account Hold, Phone Number Replacement}
-        (DONE: RQ10 Case A -- phone binding/replacement with its 2-/4-week probation)
-        (TODO: RQ4 -- the account-hold state machine itself does not exist yet; only the symmetric-key-reset
-        confirmation gate from RQ4 is implemented, see HelpDesk below)
+        (TODO: RQ4, RQ10)
 
 4. Removing Account Hold: (RQ5, RQ6, RQ8, RQ9): {Security Questions, Phone Verification Fallback for Security Questions, Security QnA Hashing, Security Question Reset}
-        (DONE: RQ5, RQ8 -- security questions can be set up/replaced and are verified; answers are hashed, never stored in the clear)
-        (TODO: RQ6 -- phone binding itself is done (see RQ14), but the 10-attempt lockout/fallback-to-phone
-        tie-in needs the account-hold state machine (RQ4) to exist first; RQ9 -- no dedicated reset flow yet)
+        (TODO: RQ5, RQ6, RQ8, RQ9)
 
 5. Symmetric Key Reset: (RQ13): {Resetting private symmetric key (HelpDesk)}
-        (DONE: RQ13)
-
-6. Verification Codes and Phone Number: (RQ7, RQ10, RQ14): {Verification Code Limitations, Phone Number Replacement, Phone number not necessary to encrypt}
-        (DONE: RQ7, RQ10 Case A, RQ14)
+        (TODO: RQ13)
 
 
 # Requirements:
@@ -113,11 +107,6 @@ The password must be hashed. The username doesn't.
 
 ## {13. Resetting private symmetric key}
 Refer to (Resetting private symmetric key ("HelpDesk)") from Concept of Operations
-
-## {14. Phone number not necessary to encrypt}
-If the user opts out from binding their phone number, warn the user that if not, then if their email and account is compromised, they will not be able to remove their account hold (if they were to do so), as well as the hacker being able to bind their phone number if they did not do the account hold before the binding process.
- 
-
 
 # Concept of Operations
 

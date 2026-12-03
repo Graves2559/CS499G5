@@ -1,5 +1,5 @@
 -- 03-keyrecord-db-schema.sql
--- Schema for KeyRecordDatabaseAdapter (backend/Database/KeyRecordDatabaseAdapter.py).
+-- Schema for KeyRecordDatabaseAdapter (backend/Security/Database.py).
 -- Mirrors KeyRecord.py exactly: the dataKey is never stored in plaintext --
 -- only the wrapped (encrypted) form, under either the passphrase-derived
 -- wrapping key (salt/encrypted_key) or the one-time recovery-code-derived
