@@ -22,6 +22,21 @@ _PENDING_VERIFICATION_MIGRATION = """
         ADD COLUMN IF NOT EXISTS pending_window_started_at TIMESTAMPTZ,
         ADD COLUMN IF NOT EXISTS security_answers_verifier BYTEA NOT NULL DEFAULT ''
 """
+# RQ6/RQ9/RQ12: phone binding (mirrors the email pending-verification columns above, its own slot), the
+# lifetime wrong-security-answer counter, and the half-hold flag.
+_IDENTITY_MIGRATION = """
+    ALTER TABLE users
+        ADD COLUMN IF NOT EXISTS phone_number TEXT,
+        ADD COLUMN IF NOT EXISTS pending_phone TEXT,
+        ADD COLUMN IF NOT EXISTS pending_phone_code_hash BYTEA,
+        ADD COLUMN IF NOT EXISTS pending_phone_expiry TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS pending_phone_attempts INTEGER NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS pending_phone_last_sent_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS pending_phone_codes_issued INTEGER NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS pending_phone_window_started_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS security_question_attempts INTEGER NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS on_hold BOOLEAN NOT NULL DEFAULT false
+"""
 # RQ1 (strict): self-healing, like the migration above -- lets an existing deployment (whose empty volume
 # already ran the old 02-user-db-schema.sql) pick up pending_registrations without a `docker compose down -v`.
 _PENDING_REGISTRATIONS_MIGRATION = """
@@ -64,6 +79,7 @@ class UserDatabaseAdapter:
             try:
                 conn.execute(_PENDING_VERIFICATION_MIGRATION)
                 conn.execute(_PENDING_REGISTRATIONS_MIGRATION)
+                conn.execute(_IDENTITY_MIGRATION)
             except Exception:
                 conn.close()
                 raise
@@ -103,14 +119,20 @@ class UserDatabaseAdapter:
             "SELECT username, email, password_hash, encrypt_choice, "
             "pending_email, pending_code_hash, pending_expiry, pending_attempts, "
             "pending_last_sent_at, pending_codes_issued, pending_window_started_at, "
-            "security_answers_verifier "
+            "security_answers_verifier, phone_number, "
+            "pending_phone, pending_phone_code_hash, pending_phone_expiry, pending_phone_attempts, "
+            "pending_phone_last_sent_at, pending_phone_codes_issued, pending_phone_window_started_at, "
+            "security_question_attempts, on_hold "
             "FROM users WHERE username = %s", (username,)
         ).fetchone()
         if row is None:
             return None
         (dbUsername, email, stored, encryptChoice,
          pendingEmail, pendingCodeHash, pendingExpiry, pendingAttempts,
-         lastSentAt, codesIssued, windowStartedAt, securityAnswersVerifier) = row
+         lastSentAt, codesIssued, windowStartedAt, securityAnswersVerifier, phoneNumber,
+         pendingPhone, pendingPhoneCodeHash, pendingPhoneExpiry, pendingPhoneAttempts,
+         phoneLastSentAt, phoneCodesIssued, phoneWindowStartedAt,
+         securityQuestionAttempts, onHold) = row
         user = User(dbUsername, email)
         user.setEncryptChoice(encryptChoice)
         if stored:
@@ -124,6 +146,13 @@ class UserDatabaseAdapter:
             "SELECT question, salt, answer_hash FROM security_questions WHERE username = %s", (username,)
         ).fetchall():
             user.setSecurityAnswerHash(question, bytes(salt), bytes(answerHash))
+        user.phoneNumber = phoneNumber
+        if pendingPhone is not None or phoneLastSentAt is not None or phoneCodesIssued:
+            user.loadPendingPhoneVerification(pendingPhone, bytes(pendingPhoneCodeHash or b""), pendingPhoneExpiry,
+                                              pendingPhoneAttempts, phoneLastSentAt, phoneCodesIssued,
+                                              phoneWindowStartedAt)
+        user.loadSecurityQuestionAttempts(securityQuestionAttempts)
+        user.loadOnHold(onHold)
         return user
 
     # Usernames and emails are unique ignoring case. Returns the stored username, or None.
@@ -135,7 +164,7 @@ class UserDatabaseAdapter:
         return row[0] if row else None
 
     # The username itself is never updated -- it is the primary key every other table references.
-    def update(self, username: str, email: str = None, encryptChoice: bool = None):
+    def update(self, username: str, email: str = None, encryptChoice: bool = None, onHold: bool = None):
         conn = self.connect()
         try:
             if email is not None:
@@ -144,6 +173,8 @@ class UserDatabaseAdapter:
             raise ConflictError("That email is already in use.")
         if encryptChoice is not None:
             conn.execute("UPDATE users SET encrypt_choice = %s WHERE username = %s", (encryptChoice, username))
+        if onHold is not None:
+            conn.execute("UPDATE users SET on_hold = %s WHERE username = %s", (onHold, username))
 
     def updatePassword(self, user: User):
         salt, passwordHash = user.getPasswordHash()
@@ -176,17 +207,49 @@ class UserDatabaseAdapter:
                  user.getUsername()),
             )
 
-    # Replaces every security question/answer-hash this user has, plus the RQ8 combined verifier.
+    # Mirrors syncPendingVerification, but for the phone VerificationCode slot and the bound phone number.
+    def syncPhoneVerification(self, user: User):
+        pending = user.getPendingPhoneVerification()
+        conn = self.connect()
+        if pending is None:
+            conn.execute(
+                "UPDATE users SET phone_number = %s, pending_phone = NULL, pending_phone_code_hash = NULL, "
+                "pending_phone_expiry = NULL, pending_phone_attempts = 0, pending_phone_last_sent_at = NULL, "
+                "pending_phone_codes_issued = 0, pending_phone_window_started_at = NULL WHERE username = %s",
+                (user.getPhoneNumber(), user.getUsername()),
+            )
+        else:
+            pendingPhone, codeHash, expiry, attempts, lastSentAt, codesIssued, windowStartedAt = pending
+            conn.execute(
+                "UPDATE users SET phone_number = %s, pending_phone = %s, pending_phone_code_hash = %s, "
+                "pending_phone_expiry = %s, pending_phone_attempts = %s, pending_phone_last_sent_at = %s, "
+                "pending_phone_codes_issued = %s, pending_phone_window_started_at = %s WHERE username = %s",
+                (user.getPhoneNumber(), pendingPhone, codeHash, expiry, attempts, lastSentAt, codesIssued,
+                 windowStartedAt, user.getUsername()),
+            )
+
+    # Replaces every security question/answer-hash this user has, plus the RQ8 combined verifier. RQ9: also
+    # resets the lifetime wrong-attempt counter, since the questions themselves just changed.
     def replaceSecurityQuestions(self, username: str, questions: dict, verifier: bytes):
         conn = self.connect()
         with conn.transaction():
-            conn.execute("UPDATE users SET security_answers_verifier = %s WHERE username = %s", (verifier, username))
+            conn.execute(
+                "UPDATE users SET security_answers_verifier = %s, security_question_attempts = 0 "
+                "WHERE username = %s",
+                (verifier, username),
+            )
             conn.execute("DELETE FROM security_questions WHERE username = %s", (username,))
             for question, qa in questions.items():
                 conn.execute(
                     "INSERT INTO security_questions (username, question, salt, answer_hash) VALUES (%s, %s, %s, %s)",
                     (username, question, qa["salt"], qa["answerHash"]),
                 )
+
+    # RQ6: persists the lifetime wrong-security-answer attempt count after a failed guess.
+    def updateSecurityQuestionAttempts(self, username: str, attempts: int):
+        self.connect().execute(
+            "UPDATE users SET security_question_attempts = %s WHERE username = %s", (attempts, username)
+        )
 
     def delete(self, username: str):
         self.connect().execute("DELETE FROM users WHERE username = %s", (username,))

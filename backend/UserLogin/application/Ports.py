@@ -22,7 +22,8 @@ class UserRepository(Protocol):
     def add(self, user: User) -> None: ...
 
     # The username itself is never updated. Raises ConflictError when the email is already in use.
-    def update(self, username: str, email: Optional[str] = None, encryptChoice: Optional[bool] = None) -> None: ...
+    def update(self, username: str, email: Optional[str] = None, encryptChoice: Optional[bool] = None,
+              onHold: Optional[bool] = None) -> None: ...
 
     def updatePassword(self, user: User) -> None: ...
 
@@ -30,10 +31,18 @@ class UserRepository(Protocol):
     # fresh User built by the next get() would never see the code that requestEmailVerification just issued.
     def syncPendingVerification(self, user: User) -> None: ...
 
+    # Mirrors syncPendingVerification, but for the phone VerificationCode slot (and the bound phone number
+    # itself once verifyPhoneNumber succeeds).
+    def syncPhoneVerification(self, user: User) -> None: ...
+
     # Replaces every security question/answer-hash this user has, plus the RQ8 combined verifier (an empty
     # dict clears them all). Mirrors User.setSecurityAnswerHash/setSecurityAnswersVerifier exactly --
-    # plaintext answers are never passed here, only their hashes.
+    # plaintext answers are never passed here, only their hashes. Also resets the RQ6 lifetime wrong-attempt
+    # counter to 0 (RQ9: a fresh start once security questions are successfully (re)configured).
     def replaceSecurityQuestions(self, username: str, questions: dict, verifier: bytes) -> None: ...
+
+    # RQ6: persists the lifetime wrong-security-answer attempt count after a failed guess.
+    def updateSecurityQuestionAttempts(self, username: str, attempts: int) -> None: ...
 
     def delete(self, username: str) -> None: ...
 

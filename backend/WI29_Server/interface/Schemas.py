@@ -87,3 +87,31 @@ class WipeAndReprovisionBody(BaseModel):
 
 class RotateKeyBody(BaseModel):
     symmetricKey: str = Field(max_length=500)
+
+
+class PhoneNumberBody(BaseModel):
+    phoneNumber: str = Field(max_length=20)
+
+
+class PhoneCodeBody(BaseModel):
+    code: str = Field(max_length=10)
+
+
+class LiftHoldBody(BaseModel):
+    confirmationCode: str = Field(max_length=10)
+    securityAnswers: Optional[Dict[str, str]] = None
+    phoneCode: Optional[str] = Field(default=None, max_length=10)
+
+
+class ResetSecurityQuestionsBody(BaseModel):
+    confirmationCode: str = Field(max_length=10)
+    newQuestions: Dict[str, str] = Field(max_length=10)
+    securityAnswers: Optional[Dict[str, str]] = None
+    phoneCode: Optional[str] = Field(default=None, max_length=10)
+
+
+class ResetSymmetricKeyBody(BaseModel):
+    confirmationCode: str = Field(max_length=10)
+    newPassphrase: str = Field(max_length=500)
+    securityAnswers: Optional[Dict[str, str]] = None
+    phoneCode: Optional[str] = Field(default=None, max_length=10)

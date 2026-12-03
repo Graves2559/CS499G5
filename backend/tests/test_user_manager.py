@@ -260,7 +260,7 @@ class RowBackedFakeUsers:
             "pending": user.getPendingVerification(),
         }
 
-    def update(self, username, email=None, encryptChoice=None):
+    def update(self, username, email=None, encryptChoice=None, onHold=None):
         if email is not None:
             self.rows[username]["email"] = email
 
@@ -269,6 +269,12 @@ class RowBackedFakeUsers:
 
     def syncPendingVerification(self, user):
         self.rows[user.getUsername()]["pending"] = user.getPendingVerification()
+
+    def syncPhoneVerification(self, user):
+        pass
+
+    def updateSecurityQuestionAttempts(self, username, attempts):
+        pass
 
     def replaceSecurityQuestions(self, username, questions, verifier):
         pass
@@ -385,3 +391,44 @@ def test_rq8_one_wrong_answer_fails_the_whole_combined_check(manager):
     # Two of three correct is still a full failure -- RQ8 is one combined verifier, not per-question credit.
     assert not manager.verifySecurityAnswers(
         user, {"First pet?": "Rex", "Favorite color?": "Blue", "City?": "wrong"})
+
+
+def test_binding_a_phone_number_requires_the_correct_code(manager):
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    code = manager.requestPhoneVerification(user, "+15551234567")
+    with pytest.raises(ValidationError, match="Wrong verification code"):
+        manager.verifyPhoneNumber(user, "000000")
+    manager.verifyPhoneNumber(user, code)
+    assert user.getPhoneNumber() == "+15551234567"
+
+
+def test_requesting_a_phone_identity_code_without_a_bound_phone_fails(manager):
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    with pytest.raises(ValidationError, match="No phone number is bound"):
+        manager.requestPhoneIdentityCode(user)
+
+
+def test_verify_identity_with_phone_code_does_not_touch_security_question_attempts(tickingManager, clock):
+    user = tickingManager.registerUser("alice", "alice@example.com", STRONG)
+    tickingManager.setupSecurityQuestions(user, {"First pet?": "Rex"})
+    bindCode = tickingManager.requestPhoneVerification(user, "+15551234567")
+    tickingManager.verifyPhoneNumber(user, bindCode)
+    clock.now += 61
+    identityCode = tickingManager.requestPhoneIdentityCode(user)
+    tickingManager.verifyIdentity(user, phoneCode=identityCode)
+    assert user.getSecurityQuestionAttempts() == 0
+
+
+def test_verify_identity_dead_end_without_security_questions_or_phone(manager):
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    with pytest.raises(ValidationError, match="cannot be recovered"):
+        manager.verifyIdentity(user)
+
+
+def test_place_and_lift_account_hold(manager):
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    assert not user.isOnHold()
+    manager.placeAccountOnHold(user)
+    assert user.isOnHold()
+    manager.liftAccountHold(user)
+    assert not user.isOnHold()

@@ -15,6 +15,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Header, Response, UploadFile
 
+from CommonErrors.Errors import UnauthorizedError
 from WI29_Server.application.AuthService import AuthService
 from WI29_Server.application.FileService import FileService
 from WI29_Server.domain.Files import MAX_FILE_BYTES, FileEntry, Folder
@@ -36,6 +37,12 @@ def entryToJson(entry: Union[Folder, FileEntry]) -> dict:
 def buildFileRouter(auth: AuthService, files: FileService) -> APIRouter:
     router = APIRouter()
     currentUser = makeCurrentUser(auth)
+
+    # RQ12 (half hold): decrypting files is blocked while the account is on hold -- encrypting is still fine.
+    def requireNotOnHold(username: str):
+        account = auth.getUser(username)
+        if account is not None and account.isOnHold():
+            raise UnauthorizedError("This account is on hold. Decryption is blocked until the hold is lifted.")
 
     @router.get("/api/entries")
     def listEntries(username: str = Depends(currentUser)) -> List[dict]:
@@ -65,6 +72,8 @@ def buildFileRouter(auth: AuthService, files: FileService) -> APIRouter:
     @router.get("/api/files/{entry_id}/content")
     def getContent(entry_id: str, username: str = Depends(currentUser),
                    symmetricKey: Optional[str] = Header(None, alias=SYMMETRIC_KEY_HEADER)):
+        if symmetricKey:
+            requireNotOnHold(username)
         content, contentType, name = files.getContent(username, entry_id, symmetricKey)
         return Response(content, media_type=contentType, headers={
             "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}",
@@ -73,15 +82,18 @@ def buildFileRouter(auth: AuthService, files: FileService) -> APIRouter:
         })
 
     # Encrypting your very first file transparently creates your symmetric key -- there is no separate
-    # "set up encryption" step. Rejected (ValidationError) if the file is already encrypted.
+    # "set up encryption" step. Rejected (ValidationError) if the file is already encrypted. Not blocked by
+    # an account hold -- RQ12: "even when placed on hold, encrypting files are still fine."
     @router.post("/api/files/{entry_id}/encrypt")
     def encryptFile(entry_id: str, body: RotateKeyBody, username: str = Depends(currentUser)):
         files.encryptFile(username, entry_id, body.symmetricKey)
         return {"id": entry_id, "encrypted": True}
 
     # Rejected (ValidationError) if the file is not encrypted, CorruptedDataError on the wrong symmetricKey.
+    # RQ12: blocked while the account is on hold, same as reading encrypted content above.
     @router.post("/api/files/{entry_id}/decrypt")
     def decryptFile(entry_id: str, body: RotateKeyBody, username: str = Depends(currentUser)):
+        requireNotOnHold(username)
         files.decryptFile(username, entry_id, body.symmetricKey)
         return {"id": entry_id, "encrypted": False}
 

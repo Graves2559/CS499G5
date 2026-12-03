@@ -60,11 +60,17 @@ class FakeUsers:
             raise ConflictError("That username or email is already in use.")
         self.users[user.getUsername()] = user
 
-    def update(self, username, email=None, encryptChoice=None):
+    def update(self, username, email=None, encryptChoice=None, onHold=None):
         pass
 
     def syncPendingVerification(self, user):
         pass  # the User object already holds the pending state in memory; no separate persistence layer here
+
+    def syncPhoneVerification(self, user):
+        pass  # same reasoning as syncPendingVerification
+
+    def updateSecurityQuestionAttempts(self, username, attempts):
+        pass  # the User object already holds the counter in memory
 
     def addPendingRegistration(self, user):
         self.pending[user.getUsername()] = user  # overwrites any existing pending registration for this username

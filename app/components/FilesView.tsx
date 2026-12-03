@@ -77,8 +77,25 @@ export default function FilesView({ files }: { files: Files }) {
     try { saveDownload(await files.contentOf(entry), entry.name); }
     catch (failure) { setNotice(failure instanceof Error ? failure.message : "Could not download this file."); }
   }
-  function startKeyAction(entry: FileEntry, mode: "encrypt" | "decrypt") {
-    setMenu(null); setKeyValue(""); setKeyError(""); setKeyAction({ entry, mode });
+  // Once the symmetric key is known for this session (created, or entered once below), reuse it silently --
+  // no need to ask again for every file.
+  async function startKeyAction(entry: FileEntry, mode: "encrypt" | "decrypt") {
+    setMenu(null);
+    if (files.symmetricKey) {
+      setNotice("");
+      try {
+        if (mode === "encrypt") await files.encryptFile(entry, files.symmetricKey);
+        else await files.decryptFile(entry, files.symmetricKey);
+      } catch (failure) {
+        // The remembered key might be stale/wrong for this file (or a decrypt genuinely needs re-entry) --
+        // fall back to asking once more rather than failing silently.
+        setKeyValue(""); setKeyError(failure instanceof Error ? failure.message : "Could not update encryption for this file.");
+        setKeyAction({ entry, mode });
+        keyDialog.current?.showModal();
+      }
+      return;
+    }
+    setKeyValue(""); setKeyError(""); setKeyAction({ entry, mode });
     keyDialog.current?.showModal();
   }
   async function submitKey(event: React.FormEvent<HTMLFormElement>) {

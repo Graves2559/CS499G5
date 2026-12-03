@@ -16,6 +16,10 @@ class Account(Protocol):
 
     def getEncryptChoice(self) -> bool: ...
 
+    def getPhoneNumber(self) -> Optional[str]: ...
+
+    def isOnHold(self) -> bool: ...
+
 
 class Accounts(Protocol):
     '''What the sign-in use cases need from the accounts system (implemented by UserLogin's UserManager).'''
@@ -48,6 +52,32 @@ class Accounts(Protocol):
 
     def verifySecurityAnswers(self, user: Account, candidateAnswers: dict) -> bool: ...
 
+    def hasSecurityQuestions(self, user: Account) -> bool: ...
+
+    # The configured question TEXTS only (never answers/hashes).
+    def getSecurityQuestionTexts(self, user: Account) -> List[str]: ...
+
+    # RQ6: True only if security questions are configured AND not locked out (< 10 wrong lifetime attempts).
+    def hasUsableSecurityQuestions(self, user: Account) -> bool: ...
+
+    # RQ6: binds a phone number as the fallback identity proof, returning the code to text to it.
+    def requestPhoneVerification(self, user: Account, phoneNumber: str) -> str: ...
+
+    def verifyPhoneNumber(self, user: Account, code: str) -> None: ...
+
+    # RQ5/RQ6/RQ9/RQ12: re-sends a code to the already-bound phone number as a one-off identity proof.
+    # Raises ValidationError if no phone number is bound.
+    def requestPhoneIdentityCode(self, user: Account) -> str: ...
+
+    # RQ5/RQ6: the shared identity-proof gate (security questions, falling back to phone). Raises
+    # UnauthorizedError on a wrong answer/code, ValidationError when neither option is available.
+    def verifyIdentity(self, user: Account, securityAnswers: Optional[dict] = None,
+                       phoneCode: Optional[str] = None) -> None: ...
+
+    def placeAccountOnHold(self, user: Account) -> None: ...
+
+    def liftAccountHold(self, user: Account) -> None: ...
+
     # RQ3: looks up the account by username or email and emails it a reset code (via Optional[tuple] rather
     # than raising, so AuthService can stay silent about whether the identifier matched an account). Returns
     # None if it didn't.
@@ -66,6 +96,14 @@ class EmailSender(Protocol):
     SmtpEmailSender (real SMTP).'''
 
     def send(self, to: str, subject: str, body: str) -> None: ...
+
+
+class SmsSender(Protocol):
+    '''Sends a single text message (RQ6 phone verification/identity codes). Implemented by ConsoleSmsSender
+    (dev: prints instead of sending) -- a real provider (e.g. Twilio) is a drop-in replacement, mirroring
+    EmailSender/SmtpEmailSender.'''
+
+    def send(self, to: str, body: str) -> None: ...
 
 
 class FolderRepository(Protocol):
@@ -152,6 +190,11 @@ class SymmetricKeyVault(Protocol):
 
     # RQ4: must be requested and confirmed before any of the 3 reset cases below.
     def requestResetConfirmation(self, username: str) -> str: ...
+
+    # Confirms a pending RQ4 code without performing any key operation -- used to gate lifting an account
+    # hold (RQ5) and resetting security questions (RQ9), which need this same "bound email" proof but are
+    # not themselves key operations. Raises ValidationError on a wrong/expired code.
+    def confirmReset(self, username: str, code: str) -> Any: ...
 
     def changePassphrase(self, username: str, confirmationCode: str, oldPassphrase: str, newPassphrase: str) -> Any: ...
 

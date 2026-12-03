@@ -36,6 +36,25 @@ CREATE TABLE users (
     -- (sorted) order -- see UserManager.setupSecurityQuestions/verifySecurityAnswers. Empty until the user
     -- sets up at least one security question.
     security_answers_verifier BYTEA NOT NULL DEFAULT '',
+    -- RQ6: phone number bound as the fallback identity proof when security questions are forgotten/locked
+    -- out. pending_phone_* mirrors the pending_* email columns above exactly (its own VerificationCode slot;
+    -- see User.getPendingPhoneVerification/loadPendingPhoneVerification) -- reused both to bind a new number
+    -- and to re-verify the already-bound one as a one-off identity check (requestPhoneIdentityCode).
+    phone_number                    TEXT,
+    pending_phone                   TEXT,
+    pending_phone_code_hash         BYTEA,
+    pending_phone_expiry            TIMESTAMPTZ,
+    pending_phone_attempts          INTEGER NOT NULL DEFAULT 0,
+    pending_phone_last_sent_at      TIMESTAMPTZ,
+    pending_phone_codes_issued      INTEGER NOT NULL DEFAULT 0,
+    pending_phone_window_started_at TIMESTAMPTZ,
+    -- RQ6: lifetime (not per-session) count of wrong security-question answers -- past
+    -- User.MAX_SECURITY_QUESTION_ATTEMPTS, the security-question option is removed and only the phone
+    -- fallback can still prove identity. Reset to 0 whenever the questions themselves are (re)configured.
+    security_question_attempts INTEGER NOT NULL DEFAULT 0,
+    -- RQ12 (half hold): while true, decrypting files, resetting the symmetric key, and changing the bound
+    -- email are blocked -- see UserManager.placeAccountOnHold/liftAccountHold.
+    on_hold BOOLEAN NOT NULL DEFAULT false,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

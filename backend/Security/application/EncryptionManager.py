@@ -84,6 +84,12 @@ class EncryptionManager:
     def requestResetConfirmation(self, username: str) -> str:
         return self.resetConfirmations.request(username)
 
+    # Public entry point for callers (WI29_Server's KeyService) that need this same "bound email" proof for
+    # something that is not itself a key operation -- lifting an account hold (RQ5) or resetting security
+    # questions (RQ9). _requireConfirmed below remains the one used internally by the key-reset cases.
+    def confirmReset(self, username: str, code: str) -> None:
+        self._requireConfirmed(username, code)
+
     def _requireConfirmed(self, username: str, confirmationCode: str):
         self.resetConfirmations.confirm(username, confirmationCode)
 

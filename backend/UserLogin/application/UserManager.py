@@ -12,7 +12,7 @@ from typing import Callable, List, Optional, Tuple
 
 from CommonErrors.Errors import ConflictError, UnauthorizedError, ValidationError
 from UserLogin.application.Ports import PasswordHasher, UserRepository
-from UserLogin.domain.Policies import requireStrongPassword, requireValidEmail, requireValidUsername
+from UserLogin.domain.Policies import requireStrongPassword, requireValidEmail, requireValidPhoneNumber, requireValidUsername
 from UserLogin.domain.User import User
 
 # RQ: The username cannot change after registration.
@@ -216,6 +216,7 @@ class UserManager:
             user.setSecurityAnswerHash(question, salt, answerHash)
             perQuestionHashes.append(answerHash)
         user.setSecurityAnswersVerifier(_combinedVerifier(perQuestionHashes))
+        user.resetSecurityQuestionAttempts()
         self.users.replaceSecurityQuestions(user.getUsername(), user.getSecurityQuestions(),
                                             user.getSecurityAnswersVerifier())
 
@@ -234,6 +235,78 @@ class UserManager:
             salt = questions[question]["salt"]
             perQuestionHashes.append(self.hasher.digestWithSalt(_combinedQuestionAndAnswer(question, candidate), salt))
         return hmac.compare_digest(_combinedVerifier(perQuestionHashes), user.getSecurityAnswersVerifier())
+
+    def hasSecurityQuestions(self, user: User) -> bool:
+        return user.hasSecurityQuestions()
+
+    # The configured question TEXTS only (never answers/hashes) -- lets the client render the right input
+    # fields when prompting to re-answer them, without exposing anything about the answers themselves.
+    def getSecurityQuestionTexts(self, user: User) -> List[str]:
+        return sorted(user.getSecurityQuestions())
+
+    # RQ6: True only if security questions are both configured AND still usable (< 10 wrong lifetime
+    # attempts) -- once locked out, this is False even though questions still exist, since the phone
+    # fallback is the only identity option left.
+    def hasUsableSecurityQuestions(self, user: User) -> bool:
+        return user.hasSecurityQuestions() and not user.securityQuestionsLockedOut()
+
+    # RQ6: binds `phoneNumber` as the fallback identity proof, returning the code to text to it.
+    def requestPhoneVerification(self, user: User, phoneNumber: str) -> str:
+        requireValidPhoneNumber(phoneNumber)
+        code = user.requestPhoneVerification(phoneNumber, now=self.clock())
+        self.users.syncPhoneVerification(user)
+        return code
+
+    def verifyPhoneNumber(self, user: User, code: str):
+        try:
+            user.verifyPhoneNumber(code, now=self.clock())
+        finally:
+            self.users.syncPhoneVerification(user)
+
+    # RQ5/RQ6/RQ9/RQ12: re-sends a code to the ALREADY-bound phone number as a one-off identity proof (used
+    # in place of security questions when they are forgotten or locked out), for resetting the symmetric
+    # key, lifting an account hold, or resetting security questions. Raises ValidationError if no phone
+    # number is bound.
+    def requestPhoneIdentityCode(self, user: User) -> str:
+        code = user.requestPhoneIdentityCode(now=self.clock())
+        self.users.syncPhoneVerification(user)
+        return code
+
+    # RQ5/RQ6: the shared identity-proof gate behind resetting the symmetric key, lifting an account hold,
+    # and resetting security questions. Pass `phoneCode` to use the phone fallback explicitly (e.g. the user
+    # chose "I don't remember my answers"); otherwise security questions are checked, if usable. A wrong
+    # security-answer guess counts against RQ6's 10-attempt lifetime limit. Raises UnauthorizedError on a
+    # wrong answer/code, or ValidationError when neither option is available at all (no security questions
+    # usable and no phone bound) -- a dead end; this account cannot complete this action.
+    def verifyIdentity(self, user: User, securityAnswers: Optional[dict] = None, phoneCode: Optional[str] = None):
+        if phoneCode is not None:
+            try:
+                user.verifyPhoneIdentityCode(phoneCode, now=self.clock())
+            finally:
+                self.users.syncPhoneVerification(user)
+            return
+        if self.hasUsableSecurityQuestions(user):
+            if self.verifySecurityAnswers(user, securityAnswers or {}):
+                return
+            user.recordSecurityAnswerFailure()
+            self.users.updateSecurityQuestionAttempts(user.getUsername(), user.getSecurityQuestionAttempts())
+            raise UnauthorizedError("Security question answers are incorrect.")
+        if not user.getPhoneNumber():
+            raise ValidationError(
+                "Security questions are unavailable and no phone number is bound to this account. "
+                "This account cannot be recovered this way."
+            )
+        raise ValidationError("Security questions are unavailable. Request a phone verification code instead.")
+
+    def placeAccountOnHold(self, user: User):
+        user.placeOnHold()
+        self.users.update(user.getUsername(), onHold=True)
+
+    # Only the state change itself -- the RQ4/RQ5 email-code + identity gating happens in KeyService, which
+    # also composes Security's email-confirmation mechanism.
+    def liftAccountHold(self, user: User):
+        user.liftHold()
+        self.users.update(user.getUsername(), onHold=False)
 
     # Profile information for the user. The password is never exposed.
     def getUser(self, username: str) -> Optional[User]:

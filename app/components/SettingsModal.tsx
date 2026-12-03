@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction, type RefObject } from "react";
-import { X, Copy, KeyRound, RotateCcw } from "lucide-react";
+import { X, Copy, KeyRound, Phone, RotateCcw, ShieldAlert, ShieldCheck } from "lucide-react";
 import type { Preferences } from "../types";
 import type { Files } from "../application/useFiles";
+import type { Security } from "../application/useSecurity";
 import FilesView from "./FilesView";
 
 type SettingsModalProps = {
@@ -9,23 +10,25 @@ type SettingsModalProps = {
   preferences: Preferences;
   onChange: Dispatch<SetStateAction<Preferences>>;
   files: Files;
+  security: Security;
 };
 
-export default function SettingsModal({ dialogRef, preferences, onChange, files }: SettingsModalProps) {
+export default function SettingsModal({ dialogRef, preferences, onChange, files, security }: SettingsModalProps) {
   return (<dialog ref={dialogRef} className="settings-dialog" aria-labelledby="settings-title" onClick={e => {
       if (e.target !== e.currentTarget) return;
       const rect = e.currentTarget.getBoundingClientRect();
       if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) dialogRef.current?.close();
     }}>
       <header className="settings-header"><h2 id="settings-title">Settings</h2><button className="icon-button" aria-label="Close settings" onClick={() => dialogRef.current?.close()}><X size={21} /></button></header>
-      <SettingsContent preferences={preferences} onChange={onChange} files={files} />
+      <SettingsContent preferences={preferences} onChange={onChange} files={files} security={security} />
     </dialog>);
 }
 
-function SettingsContent({ preferences, onChange, files }: {
+function SettingsContent({ preferences, onChange, files, security }: {
   preferences: Preferences;
   onChange: Dispatch<SetStateAction<Preferences>>;
   files: Files;
+  security: Security;
 }) {
   const [section, setSection] = useState("General");
   const [billingNotice, setBillingNotice] = useState("");
@@ -40,7 +43,13 @@ function SettingsContent({ preferences, onChange, files }: {
       <div hidden={section !== "General"}>
         <h3>General</h3>
         <div className="preference-row"><div><label>Resetting symmetric key</label></div></div>
-        <EncryptionControls files={files} />
+        <EncryptionControls files={files} security={security} />
+        <div className="preference-row"><div><label>Security questions</label></div></div>
+        <SecurityQuestionsControls security={security} />
+        <div className="preference-row"><div><label>Phone number</label></div></div>
+        <PhoneControls security={security} />
+        <div className="preference-row"><div><label>Account hold</label></div></div>
+        <AccountHoldControls security={security} />
         <div className="preference-row"><div><label htmlFor="lossless-conversion">Lossless format conversion</label></div><input id="lossless-conversion" className="preference-checkbox" type="checkbox" checked={preferences.lossless} onChange={e => onChange(current => ({ ...current, lossless: e.target.checked }))} /></div>
       </div>
       {section === "Appearance" && <>
@@ -64,25 +73,73 @@ function SettingsContent({ preferences, onChange, files }: {
   </div>;
 }
 
-function EncryptionControls({ files }: { files: Files }) {
+// Shared by every identity-gated flow below (resetting the symmetric key, resetting security questions,
+// lifting an account hold): RQ5/RQ6 -- security questions first (if still usable), falling back to a phone
+// verification code if they are forgotten/locked out, or a dead end if neither is available at all.
+function IdentityStep({ security, method, setMethod, answers, setAnswers, phoneCode, setPhoneCode,
+                       phoneCodeRequested, setPhoneCodeRequested, setError }: {
+  security: Security;
+  method: "questions" | "phone";
+  setMethod: (m: "questions" | "phone") => void;
+  answers: Record<string, string>;
+  setAnswers: (a: Record<string, string>) => void;
+  phoneCode: string;
+  setPhoneCode: (c: string) => void;
+  phoneCodeRequested: boolean;
+  setPhoneCodeRequested: (b: boolean) => void;
+  setError: (e: string) => void;
+}) {
+  const canUseQuestions = !!security.identity?.securityQuestionsUsable;
+  const canUsePhone = !!security.identity?.hasPhoneNumber;
+  if (!canUseQuestions && !canUsePhone) {
+    return <p className="key-warning" role="alert">Security questions are unavailable and no phone number is bound to this account. This cannot be completed this way.</p>;
+  }
+  const usingPhone = method === "phone" || !canUseQuestions;
+  if (usingPhone) {
+    return <>
+      <p>Confirm your identity with a code sent to your bound phone number.</p>
+      {!phoneCodeRequested
+        ? <button className="run-button" type="button" onClick={() => {
+            security.requestPhoneIdentityCode()
+              .then(() => setPhoneCodeRequested(true))
+              .catch(failure => setError(failure instanceof Error ? failure.message : "Could not send a code."));
+          }}>Send phone code</button>
+        : <><label htmlFor="identity-phone-code">Phone verification code</label><input id="identity-phone-code" autoComplete="one-time-code" value={phoneCode} onChange={event => setPhoneCode(event.target.value)} required /></>}
+      {canUseQuestions && <button className="pill" type="button" onClick={() => { setMethod("questions"); setPhoneCodeRequested(false); setPhoneCode(""); }}>Use security questions instead</button>}
+    </>;
+  }
+  return <>
+    <p>Answer your security questions.</p>
+    {security.questionTexts.map(question => <div className="identity-question" key={question}>
+      <label htmlFor={`identity-q-${question}`}>{question}</label>
+      <input id={`identity-q-${question}`} value={answers[question] ?? ""}
+             onChange={event => setAnswers({ ...answers, [question]: event.target.value })} required />
+    </div>)}
+    {canUsePhone && <button className="pill" type="button" onClick={() => setMethod("phone")}>I don't remember -- use my phone instead</button>}
+  </>;
+}
+
+function generateKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
+}
+
+function EncryptionControls({ files, security }: { files: Files; security: Security }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [mode, setMode] = useState<"create" | "routes" | "credential" | "files" | "email" | "warning" | "key" | null>(null);
-  const [route, setRoute] = useState<"current" | "recovery" | "lost">("current");
-  const [fileAction, setFileAction] = useState<"preserve" | "delete">("preserve");
-  const [hasKey, setHasKey] = useState(false);
-  const [retiredKeys, setRetiredKeys] = useState(0);
+  const [mode, setMode] = useState<"create" | "email" | "identity" | "warning" | "key" | null>(null);
   const [displayKey, setDisplayKey] = useState("");
-  const [recoveryCode, setRecoveryCode] = useState("");
-  const [enteredKey, setEnteredKey] = useState("");
-  const [verificationCode, setVerificationCode] = useState("");
+  const [emailCode, setEmailCode] = useState("");
   const [emailRequested, setEmailRequested] = useState(false);
+  const [identityMethod, setIdentityMethod] = useState<"questions" | "phone">("questions");
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [phoneCode, setPhoneCode] = useState("");
+  const [phoneCodeRequested, setPhoneCodeRequested] = useState(false);
   const [warning, setWarning] = useState(1);
   const [acknowledged, setAcknowledged] = useState(false);
-  const [deleteText, setDeleteText] = useState("");
+  const [confirmText, setConfirmText] = useState("");
   const [savedKey, setSavedKey] = useState(false);
-  const [savedRecovery, setSavedRecovery] = useState(false);
-  const [resetting, setResetting] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
@@ -95,18 +152,17 @@ function EncryptionControls({ files }: { files: Files }) {
 
   function clearDialog() {
     setDisplayKey("");
-    setRecoveryCode("");
-    setEnteredKey("");
-    setVerificationCode("");
+    setEmailCode("");
     setEmailRequested(false);
+    setIdentityMethod("questions");
+    setAnswers({});
+    setPhoneCode("");
+    setPhoneCodeRequested(false);
     setWarning(1);
     setAcknowledged(false);
-    setDeleteText("");
+    setConfirmText("");
     setSavedKey(false);
-    setSavedRecovery(false);
-    setRoute("current");
-    setFileAction("preserve");
-    setResetting(false);
+    setBusy(false);
     setNotice("");
     setError("");
     setMode(null);
@@ -118,17 +174,59 @@ function EncryptionControls({ files }: { files: Files }) {
     setMode(next);
   }
 
-  // These steps only update the interface. Server verification and file changes
-  // must be completed before this flow is connected to real account keys.
-  function showNewKey() {
-    const bytes = crypto.getRandomValues(new Uint8Array(32));
-    setDisplayKey(Array.from(bytes, value => value.toString(16).padStart(2, "0")).join(""));
-    setRecoveryCode(crypto.randomUUID());
-    setSavedKey(false);
-    setSavedRecovery(false);
-    setEnteredKey("");
-    setVerificationCode("");
-    goTo("key");
+  async function createKey() {
+    setBusy(true); setError("");
+    const key = generateKey();
+    try {
+      await files.createSymmetricKey(key);
+      setDisplayKey(key);
+      setSavedKey(false);
+      goTo("key");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not create your key.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startReset() {
+    setEmailCode(""); setEmailRequested(false);
+    setIdentityMethod("questions"); setAnswers({}); setPhoneCode(""); setPhoneCodeRequested(false);
+    setWarning(1); setAcknowledged(false); setConfirmText("");
+    goTo("email");
+  }
+
+  function submitEmail(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!emailCode.trim()) { setError("Enter the code from your bound email."); return; }
+    goTo("identity");
+  }
+
+  function submitIdentity(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setWarning(1); setAcknowledged(false); setConfirmText("");
+    goTo("warning");
+  }
+
+  async function submitWarning(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!acknowledged || (warning === 3 && confirmText !== "RESET")) return;
+    if (warning < 3) { setWarning(current => current + 1); setAcknowledged(false); return; }
+    setBusy(true); setError("");
+    const key = generateKey();
+    try {
+      await security.resetSymmetricKey(emailCode, key,
+        identityMethod === "questions" ? answers : undefined,
+        identityMethod === "phone" ? phoneCode : undefined);
+      files.rememberSymmetricKey(key);
+      setDisplayKey(key);
+      setSavedKey(false);
+      goTo("key");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not reset your key.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function copyValue(id: string, value: string) {
@@ -143,116 +241,398 @@ function EncryptionControls({ files }: { files: Files }) {
     }
   }
 
-  function startReset() {
-    setResetting(true);
-    setRoute("current");
-    setFileAction("preserve");
-    setEnteredKey("");
-    setEmailRequested(false);
-    setVerificationCode("");
-    goTo("routes");
-  }
-
-  function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (mode === "credential") {
-      if (!enteredKey.trim()) { setError(route === "current" ? "Enter your current key." : "Enter your recovery code."); return; }
-      setEnteredKey("");
-      setVerificationCode("");
-      setEmailRequested(false);
-      goTo("email");
-    } else if (mode === "email") {
-      if (!verificationCode.trim()) { setError("Enter the code from your bound email."); return; }
-      setVerificationCode("");
-      if (route === "lost" && fileAction === "delete") {
-        setWarning(1); setAcknowledged(false); setDeleteText(""); goTo("warning");
-      } else showNewKey();
-    } else if (mode === "warning") {
-      if (!acknowledged || (warning === 3 && deleteText !== "DELETE")) return;
-      if (warning < 3) { setWarning(current => current + 1); setAcknowledged(false); setDeleteText(""); }
-      else showNewKey();
-    } else if (mode === "create") {
-      if (!enteredKey.trim()) { setError("Enter a symmetric key."); return; }
-      files.createSymmetricKey(enteredKey).then(() => {
-        setEnteredKey("");
-        dialog.current?.close();
-      }).catch(failure => setError(failure instanceof Error ? failure.message : "Could not create your key."));
-    }
-  }
-
-  const title = mode === "create" ? "Create your symmetric key" : mode === "routes" ? "Reset symmetric key" : mode === "credential" ? (route === "current" ? "Enter your current key" : "Use a recovery code") : mode === "files" ? "Your encrypted files" : mode === "email" ? "Confirm through your email" : mode === "warning" ? `Delete encrypted files: warning ${warning} of 3` : "Save your key and recovery code";
-  const fileOutcome = route !== "lost" ? "All encrypted files will be updated to use the new key." : fileAction === "preserve" ? "Keep existing encrypted files under the retired key. They remain locked unless you recover that key. The new key only applies to future encryption." : "Delete all files encrypted with your previous keys. The new key cannot recover them.";
+  const onHold = !!security.identity?.onHold;
+  const title = mode === "create" ? "Create your symmetric key"
+    : mode === "email" ? "Confirm through your email"
+    : mode === "identity" ? "Confirm your identity"
+    : mode === "warning" ? `Reset symmetric key: warning ${warning} of 3`
+    : "Your symmetric key";
 
   return <>
     <div className="encryption-actions" role="group" aria-label="Encryption actions">
-      {files.hasSymmetricKey === false && <button className="pill" type="button" onClick={() => { setEnteredKey(""); goTo("create"); }}><KeyRound size={15} />Create key</button>}
-      {files.hasSymmetricKey === true && <button className="pill" type="button" onClick={startReset}><RotateCcw size={15} />Reset key</button>}
+      {files.hasSymmetricKey === false && <button className="pill" type="button" onClick={() => goTo("create")}><KeyRound size={15} />Create key</button>}
+      {files.hasSymmetricKey === true && !onHold && <button className="pill" type="button" onClick={startReset}><RotateCcw size={15} />Reset key</button>}
+      {files.hasSymmetricKey === true && onHold && <span className="encryption-hint">Your account is on hold -- lift it before resetting your key.</span>}
     </div>
-    <p className="encryption-hint">One active key at a time. Retired keys cannot be used for new encryption.{hasKey && " Save your one-time recovery code separately from your key."}{retiredKeys > 0 && ` Retired keys with preserved files: ${retiredKeys}.`}</p>
+    <p className="encryption-hint">Once created, encrypting or decrypting a file is a single click for the rest of this session -- no key to type in each time. Resetting no longer needs your old key either: it proves your identity with your security questions (or phone) instead.</p>
     <dialog ref={dialog} className="auth-dialog key-dialog" aria-labelledby="key-dialog-title" onClose={clearDialog}>
       <button className="close-dialog" type="button" aria-label="Close key dialog" onClick={() => dialog.current?.close()}><X size={20} /></button>
       <h2 ref={heading} tabIndex={-1} id="key-dialog-title">{title}</h2>
-      {mode === "create" && <form onSubmit={submit}>
-        <p>Choose a symmetric key to encrypt your files with. It is never stored on the server and cannot be recovered if lost -- save it somewhere safe.</p>
-        <label htmlFor="create-key-value">Symmetric key</label><input id="create-key-value" type="password" autoComplete="off" value={enteredKey} onChange={event => { setEnteredKey(event.target.value); setError(""); }} required />
-        <div className="dialog-actions"><button className="pill" type="button" onClick={() => dialog.current?.close()}>Cancel</button><button className="run-button" type="submit">Create key</button></div>
-      </form>}
-      {mode === "routes" && <>
-        <p>Choose how to reset your key. Every option requires confirmation through the email already bound to your account.</p>
-        <div className="key-route-options">
-          <button type="button" onClick={() => { setRoute("current"); goTo("credential"); }}><strong>1. I know my current key</strong><span>Use it to update encrypted files for the new key.</span></button>
-          <button type="button" onClick={() => { setRoute("recovery"); goTo("credential"); }}><strong>2. I have a recovery code</strong><span>Use a one-time code to recover access and replace the key.</span></button>
-          <button type="button" onClick={() => { setRoute("lost"); goTo("files"); }}><strong>3. I have neither</strong><span>Create a new key and choose whether to preserve or delete old encrypted files.</span></button>
-        </div>
+      {mode === "create" && <>
+        <p>Your symmetric key will be generated for you and shown once -- it is never stored on the server and cannot be recovered if lost.</p>
+        <div className="dialog-actions"><button className="pill" type="button" onClick={() => dialog.current?.close()}>Cancel</button><button className="run-button" type="button" disabled={busy} onClick={createKey}>{busy ? "Creating..." : "Create key"}</button></div>
       </>}
-      {mode === "credential" && <form onSubmit={submit}>
-        <p>{route === "current" ? "Your current key is required to update existing encrypted files." : "A recovery code can only be used once. Save the replacement code provided with your new key."}</p>
-        <label htmlFor="reset-credential">{route === "current" ? "Current symmetric key" : "One-time recovery code"}</label><input id="reset-credential" type="password" autoComplete="off" value={enteredKey} onChange={event => setEnteredKey(event.target.value)} required />
-        <div className="dialog-actions"><button className="pill" type="button" onClick={() => { setEnteredKey(""); goTo("routes"); }}>Back</button><button className="run-button" type="submit">Continue to email confirmation</button></div>
-      </form>}
-      {mode === "files" && <>
-        <p className="key-warning">Without your old key or a recovery code, existing encrypted files cannot be unlocked by a new key.</p>
-        <fieldset className="key-file-options"><legend>What should happen to old encrypted files?</legend>
-          <label><input type="radio" name="key-file-action" checked={fileAction === "preserve"} onChange={() => setFileAction("preserve")} /><span><strong>Preserve files</strong><small>Keep them locked under the retired key in case you recover it later.</small></span></label>
-          <label><input type="radio" name="key-file-action" checked={fileAction === "delete"} onChange={() => setFileAction("delete")} /><span><strong>Delete files</strong><small>Permanently delete previous encrypted files. You must confirm three warnings.</small></span></label>
-        </fieldset>
-        <div className="dialog-actions"><button className="pill" type="button" onClick={() => goTo("routes")}>Back</button><button className="run-button" type="button" onClick={() => { setVerificationCode(""); setEmailRequested(false); goTo("email"); }}>Continue to email confirmation</button></div>
-      </>}
-      {mode === "email" && <form onSubmit={submit}>
+      {mode === "email" && <form onSubmit={submitEmail}>
         <p>Approve this reset using your account's bound email. You cannot use a different email for this step.</p>
-        <label htmlFor="key-bound-email">Bound email</label><input id="key-bound-email" value="" placeholder="Email already linked to your account" readOnly />
-        <p className="key-warning">{fileOutcome}</p>
-        {!emailRequested ? <button className="run-button" type="button" onClick={() => setEmailRequested(true)}>Request email code</button> : <>
-          <label htmlFor="key-email-code">Email confirmation code</label><input id="key-email-code" autoComplete="one-time-code" value={verificationCode} onChange={event => setVerificationCode(event.target.value)} required aria-describedby="key-email-help" />
+        {!emailRequested ? <button className="run-button" type="button" onClick={() => {
+            security.requestKeyResetConfirmation().then(() => setEmailRequested(true))
+              .catch(failure => setError(failure instanceof Error ? failure.message : "Could not send a code."));
+          }}>Request email code</button> : <>
+          <label htmlFor="key-email-code">Email confirmation code</label><input id="key-email-code" autoComplete="one-time-code" value={emailCode} onChange={event => setEmailCode(event.target.value)} required aria-describedby="key-email-help" />
           <small id="key-email-help" className="verification-help">Check your spam or junk folder if the email is not in your inbox.</small>
           <button className="run-button" type="submit">Continue</button>
         </>}
-        <button className="pill" type="button" onClick={() => { setVerificationCode(""); setEmailRequested(false); goTo(route === "lost" ? "files" : "credential"); }}>Back</button>
       </form>}
-      {mode === "warning" && <form key={warning} onSubmit={submit}>
-        <p className="key-warning" role="alert">{warning === 1 ? "All files encrypted with your previous keys will be permanently deleted. Unencrypted files are not included." : warning === 2 ? "Deleted encrypted files cannot be recovered with your new key or recovery code. Save any copies you need before continuing." : "Final warning: continuing authorizes deletion of all your previous encrypted files. This cannot be undone."}</p>
-        <label className="key-confirmation"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} required />{warning === 1 ? "I understand which encrypted files will be deleted." : warning === 2 ? "I understand that deletion is permanent." : "I choose to delete my previous encrypted files."}</label>
-        {warning === 3 && <><label htmlFor="confirm-delete-files">Type DELETE to confirm</label><input id="confirm-delete-files" value={deleteText} onChange={event => setDeleteText(event.target.value)} autoComplete="off" required pattern="DELETE" /></>}
-        <div className="dialog-actions"><button className="pill" type="button" onClick={() => { setFileAction("preserve"); setAcknowledged(false); setDeleteText(""); setWarning(1); setEmailRequested(false); goTo("files"); }}>Keep files instead</button><button className="run-button key-danger-button" type="submit" disabled={!acknowledged || (warning === 3 && deleteText !== "DELETE")}>{warning === 3 ? "Continue with deletion" : "Next warning"}</button></div>
+      {mode === "identity" && <form onSubmit={submitIdentity}>
+        <IdentityStep security={security} method={identityMethod} setMethod={setIdentityMethod} answers={answers} setAnswers={setAnswers}
+          phoneCode={phoneCode} setPhoneCode={setPhoneCode} phoneCodeRequested={phoneCodeRequested} setPhoneCodeRequested={setPhoneCodeRequested} setError={setError} />
+        <div className="dialog-actions"><button className="pill" type="button" onClick={() => goTo("email")}>Back</button><button className="run-button" type="submit">Continue</button></div>
+      </form>}
+      {mode === "warning" && <form key={warning} onSubmit={submitWarning}>
+        <p className="key-warning" role="alert">{warning === 1 ? "Every file encrypted with your current key will become permanently unreadable once the new key takes over." : warning === 2 ? "This cannot be undone -- there is no recovery code or old key that can bring those files back." : "Final warning: continuing replaces your symmetric key right now."}</p>
+        <label className="key-confirmation"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} required />{warning === 1 ? "I understand which files will become unreadable." : warning === 2 ? "I understand this is permanent." : "I choose to reset my symmetric key."}</label>
+        {warning === 3 && <><label htmlFor="confirm-reset-key">Type RESET to confirm</label><input id="confirm-reset-key" value={confirmText} onChange={event => setConfirmText(event.target.value)} autoComplete="off" required pattern="RESET" /></>}
+        <div className="dialog-actions"><button className="pill" type="button" onClick={() => dialog.current?.close()}>Cancel</button><button className="run-button key-danger-button" type="submit" disabled={busy || !acknowledged || (warning === 3 && confirmText !== "RESET")}>{busy ? "Resetting..." : warning === 3 ? "Reset my key" : "Next warning"}</button></div>
       </form>}
       {mode === "key" && <>
-        <p className="key-warning">Copy and save both values now. They cannot be shown again after you close this window. Keep the recovery code separate from your key.</p>
+        <p className="key-warning">Copy and save your key now. It cannot be shown again after you close this window.</p>
         <label htmlFor="symmetric-key-display">Symmetric key</label>
         <div className="key-copy-row">
           <textarea id="symmetric-key-display" className="key-value" value={displayKey} readOnly rows={3} spellCheck={false} />
           <button className="pill" type="button" onClick={() => copyValue("symmetric-key-display", displayKey)}><Copy size={15} />Copy key</button>
         </div>
         <label className="key-confirmation"><input type="checkbox" checked={savedKey} onChange={event => setSavedKey(event.target.checked)} />I have copied and saved my key.</label>
-        <div className="key-recovery-section"><label htmlFor="recovery-code-display">One-time recovery code (master key)</label>
-          <div className="key-copy-row"><textarea id="recovery-code-display" className="key-value" value={recoveryCode} readOnly rows={2} spellCheck={false} /><button className="pill" type="button" onClick={() => copyValue("recovery-code-display", recoveryCode)}><Copy size={15} />Copy recovery code</button></div>
-          <p className="muted-copy">Use this code once if you lose your key. Each reset replaces the recovery code; the previous code will no longer work.</p>
-          <label className="key-confirmation"><input type="checkbox" checked={savedRecovery} onChange={event => setSavedRecovery(event.target.checked)} />I have copied and saved my recovery code.</label>
-        </div>
-        {resetting && <><h3>File handling for this reset</h3><div className="table-scroll"><table className="details-table key-file-summary"><thead><tr><th>Plaintext</th><th>Ciphertext</th></tr></thead><tbody><tr><td>Unencrypted files stay unchanged.</td><td>{fileOutcome}</td></tr></tbody></table></div></>}
-        <div className="dialog-actions"><button className="pill" type="button" onClick={() => dialog.current?.close()}>Cancel</button><button className="run-button" type="button" disabled={!savedKey || !savedRecovery} onClick={() => { setHasKey(true); if (resetting && route === "lost" && fileAction === "preserve") setRetiredKeys(current => current + 1); if (resetting && route === "lost" && fileAction === "delete") setRetiredKeys(0); dialog.current?.close(); }}>Done</button></div>
+        <div className="dialog-actions"><button className="run-button" type="button" disabled={!savedKey} onClick={() => dialog.current?.close()}>Done</button></div>
       </>}
       {error && <p className="upload-error" role="alert">{error}</p>}
       {notice && <p className="status-note" role="status">{notice}</p>}
+    </dialog>
+  </>;
+}
+
+function rowsToRecord(rows: { question: string; answer: string }[]): Record<string, string> {
+  const record: Record<string, string> = {};
+  for (const row of rows) if (row.question.trim()) record[row.question.trim()] = row.answer;
+  return record;
+}
+
+function QuestionAnswerFields({ rows, setRows }: {
+  rows: { question: string; answer: string }[];
+  setRows: (rows: { question: string; answer: string }[]) => void;
+}) {
+  return <div className="question-answer-fields">
+    {rows.map((row, index) => <div className="question-answer-row" key={index}>
+      <label htmlFor={`security-question-${index}`}>Question {index + 1}</label>
+      <input id={`security-question-${index}`} value={row.question}
+             onChange={event => setRows(rows.map((item, i) => i === index ? { ...item, question: event.target.value } : item))} required />
+      <label htmlFor={`security-answer-${index}`}>Answer</label>
+      <input id={`security-answer-${index}`} value={row.answer}
+             onChange={event => setRows(rows.map((item, i) => i === index ? { ...item, answer: event.target.value } : item))} required />
+      {rows.length > 1 && <button className="pill" type="button" onClick={() => setRows(rows.filter((_, i) => i !== index))}>Remove</button>}
+    </div>)}
+    {rows.length < 5 && <button className="pill" type="button" onClick={() => setRows([...rows, { question: "", answer: "" }])}>Add another question</button>}
+  </div>;
+}
+
+// RQ5: setting up security questions for the first time needs no gate (nothing to protect yet). RQ9:
+// replacing existing ones needs the bound-email code plus identity proof (the OLD questions, or phone if
+// forgotten) first -- same shared gate as resetting the symmetric key and lifting an account hold.
+function SecurityQuestionsControls({ security }: { security: Security }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [mode, setMode] = useState<"setup" | "email" | "identity" | "newQuestions" | null>(null);
+  const [rows, setRows] = useState([{ question: "", answer: "" }]);
+  const [emailCode, setEmailCode] = useState("");
+  const [emailRequested, setEmailRequested] = useState(false);
+  const [identityMethod, setIdentityMethod] = useState<"questions" | "phone">("questions");
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [phoneCode, setPhoneCode] = useState("");
+  const [phoneCodeRequested, setPhoneCodeRequested] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (mode) {
+      if (!dialog.current?.open) dialog.current?.showModal();
+      heading.current?.focus();
+    }
+  }, [mode]);
+
+  function clearDialog() {
+    setRows([{ question: "", answer: "" }]);
+    setEmailCode(""); setEmailRequested(false);
+    setIdentityMethod("questions"); setAnswers({}); setPhoneCode(""); setPhoneCodeRequested(false);
+    setBusy(false); setError("");
+    setMode(null);
+  }
+
+  function goTo(next: NonNullable<typeof mode>) { setError(""); setMode(next); }
+
+  function startSetup() { setRows([{ question: "", answer: "" }]); goTo("setup"); }
+  function startReset() {
+    setEmailCode(""); setEmailRequested(false);
+    setIdentityMethod("questions"); setAnswers({}); setPhoneCode(""); setPhoneCodeRequested(false);
+    goTo("email");
+  }
+
+  async function submitSetup(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true); setError("");
+    try {
+      await security.setupSecurityQuestions(rowsToRecord(rows));
+      dialog.current?.close();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not set up security questions.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submitEmail(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!emailCode.trim()) { setError("Enter the code from your bound email."); return; }
+    goTo("identity");
+  }
+
+  function submitIdentity(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setRows([{ question: "", answer: "" }]);
+    goTo("newQuestions");
+  }
+
+  async function submitNewQuestions(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true); setError("");
+    try {
+      await security.resetSecurityQuestions(emailCode, rowsToRecord(rows),
+        identityMethod === "questions" ? answers : undefined,
+        identityMethod === "phone" ? phoneCode : undefined);
+      dialog.current?.close();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not reset your security questions.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const title = mode === "setup" ? "Set up security questions"
+    : mode === "email" ? "Confirm through your email"
+    : mode === "identity" ? "Confirm your identity"
+    : "Choose new security questions";
+
+  return <>
+    <div className="encryption-actions" role="group" aria-label="Security question actions">
+      {security.hasSecurityQuestions === false && <button className="pill" type="button" onClick={startSetup}><ShieldCheck size={15} />Setup security questions</button>}
+      {security.hasSecurityQuestions === true && <button className="pill" type="button" onClick={startReset}><ShieldAlert size={15} />Reset security questions</button>}
+    </div>
+    <p className="encryption-hint">Used to prove your identity when resetting your symmetric key or lifting an account hold.</p>
+    <dialog ref={dialog} className="auth-dialog key-dialog" aria-labelledby="questions-dialog-title" onClose={clearDialog}>
+      <button className="close-dialog" type="button" aria-label="Close dialog" onClick={() => dialog.current?.close()}><X size={20} /></button>
+      <h2 ref={heading} tabIndex={-1} id="questions-dialog-title">{title}</h2>
+      {mode === "setup" && <form onSubmit={submitSetup}>
+        <QuestionAnswerFields rows={rows} setRows={setRows} />
+        <div className="dialog-actions"><button className="pill" type="button" onClick={() => dialog.current?.close()}>Cancel</button><button className="run-button" type="submit" disabled={busy}>{busy ? "Saving..." : "Save"}</button></div>
+      </form>}
+      {mode === "email" && <form onSubmit={submitEmail}>
+        <p>Approve this reset using your account's bound email.</p>
+        {!emailRequested ? <button className="run-button" type="button" onClick={() => {
+            security.requestKeyResetConfirmation().then(() => setEmailRequested(true))
+              .catch(failure => setError(failure instanceof Error ? failure.message : "Could not send a code."));
+          }}>Request email code</button> : <>
+          <label htmlFor="questions-email-code">Email confirmation code</label><input id="questions-email-code" autoComplete="one-time-code" value={emailCode} onChange={event => setEmailCode(event.target.value)} required />
+          <button className="run-button" type="submit">Continue</button>
+        </>}
+      </form>}
+      {mode === "identity" && <form onSubmit={submitIdentity}>
+        <IdentityStep security={security} method={identityMethod} setMethod={setIdentityMethod} answers={answers} setAnswers={setAnswers}
+          phoneCode={phoneCode} setPhoneCode={setPhoneCode} phoneCodeRequested={phoneCodeRequested} setPhoneCodeRequested={setPhoneCodeRequested} setError={setError} />
+        <div className="dialog-actions"><button className="pill" type="button" onClick={() => goTo("email")}>Back</button><button className="run-button" type="submit">Continue</button></div>
+      </form>}
+      {mode === "newQuestions" && <form onSubmit={submitNewQuestions}>
+        <p>Choose new security questions and answers.</p>
+        <QuestionAnswerFields rows={rows} setRows={setRows} />
+        <div className="dialog-actions"><button className="run-button" type="submit" disabled={busy}>{busy ? "Saving..." : "Save new questions"}</button></div>
+      </form>}
+      {error && <p className="upload-error" role="alert">{error}</p>}
+    </dialog>
+  </>;
+}
+
+// RQ6: binds a phone number as the fallback identity proof. Replacing an already-bound phone number (RQ10's
+// probation period) is a separate, larger epic and is not covered here.
+function PhoneControls({ security }: { security: Security }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [mode, setMode] = useState<"add" | "verify" | null>(null);
+  const [phoneNumber, setPhoneNumber] = useState("");
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (mode) {
+      if (!dialog.current?.open) dialog.current?.showModal();
+      heading.current?.focus();
+    }
+  }, [mode]);
+
+  function clearDialog() { setPhoneNumber(""); setCode(""); setBusy(false); setError(""); setMode(null); }
+
+  async function submitPhone(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true); setError("");
+    try {
+      await security.requestPhoneVerification(phoneNumber);
+      setCode("");
+      setMode("verify");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not send a verification code.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitCode(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true); setError("");
+    try {
+      await security.verifyPhoneNumber(code);
+      dialog.current?.close();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Wrong verification code.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <div className="encryption-actions" role="group" aria-label="Phone number actions">
+      {!security.identity?.hasPhoneNumber
+        ? <button className="pill" type="button" onClick={() => { setPhoneNumber(""); setMode("add"); }}><Phone size={15} />Add phone number</button>
+        : <span className="encryption-hint">A phone number is bound to your account.</span>}
+    </div>
+    <p className="encryption-hint">Used as a fallback to prove your identity if you forget your security questions.</p>
+    <dialog ref={dialog} className="auth-dialog key-dialog" aria-labelledby="phone-dialog-title" onClose={clearDialog}>
+      <button className="close-dialog" type="button" aria-label="Close dialog" onClick={() => dialog.current?.close()}><X size={20} /></button>
+      <h2 ref={heading} tabIndex={-1} id="phone-dialog-title">{mode === "verify" ? "Confirm your phone number" : "Add a phone number"}</h2>
+      {mode === "add" && <form onSubmit={submitPhone}>
+        <label htmlFor="phone-number">Phone number</label><input id="phone-number" type="tel" autoComplete="tel" placeholder="+1 555 123 4567" value={phoneNumber} onChange={event => setPhoneNumber(event.target.value)} required />
+        <div className="dialog-actions"><button className="pill" type="button" onClick={() => dialog.current?.close()}>Cancel</button><button className="run-button" type="submit" disabled={busy}>{busy ? "Sending..." : "Send code"}</button></div>
+      </form>}
+      {mode === "verify" && <form onSubmit={submitCode}>
+        <p>Enter the verification code texted to {phoneNumber}.</p>
+        <label htmlFor="phone-verify-code">Verification code</label><input id="phone-verify-code" autoComplete="one-time-code" inputMode="numeric" value={code} onChange={event => setCode(event.target.value)} required />
+        <div className="dialog-actions"><button className="pill" type="button" onClick={() => setMode("add")}>Back</button><button className="run-button" type="submit" disabled={busy}>{busy ? "Confirming..." : "Confirm"}</button></div>
+      </form>}
+      {error && <p className="upload-error" role="alert">{error}</p>}
+    </dialog>
+  </>;
+}
+
+// RQ12 (half hold): a button to place the account on hold (3x explicit confirmation), and to lift it again
+// (RQ5: bound-email code + identity proof -- the same shared gate used above).
+function AccountHoldControls({ security }: { security: Security }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [mode, setMode] = useState<"warning" | "email" | "identity" | null>(null);
+  const [warning, setWarning] = useState(1);
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [emailCode, setEmailCode] = useState("");
+  const [emailRequested, setEmailRequested] = useState(false);
+  const [identityMethod, setIdentityMethod] = useState<"questions" | "phone">("questions");
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [phoneCode, setPhoneCode] = useState("");
+  const [phoneCodeRequested, setPhoneCodeRequested] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (mode) {
+      if (!dialog.current?.open) dialog.current?.showModal();
+      heading.current?.focus();
+    }
+  }, [mode, warning]);
+
+  function clearDialog() {
+    setWarning(1); setAcknowledged(false);
+    setEmailCode(""); setEmailRequested(false);
+    setIdentityMethod("questions"); setAnswers({}); setPhoneCode(""); setPhoneCodeRequested(false);
+    setBusy(false); setError(""); setMode(null);
+  }
+
+  function goTo(next: NonNullable<typeof mode>) { setError(""); setMode(next); }
+
+  function startHold() { setWarning(1); setAcknowledged(false); goTo("warning"); }
+  function startLift() {
+    setEmailCode(""); setEmailRequested(false);
+    setIdentityMethod("questions"); setAnswers({}); setPhoneCode(""); setPhoneCodeRequested(false);
+    goTo("email");
+  }
+
+  async function submitWarning(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!acknowledged) return;
+    if (warning < 3) { setWarning(current => current + 1); setAcknowledged(false); return; }
+    setBusy(true); setError("");
+    try {
+      await security.placeAccountOnHold();
+      dialog.current?.close();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not place your account on hold.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submitEmail(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!emailCode.trim()) { setError("Enter the code from your bound email."); return; }
+    goTo("identity");
+  }
+
+  async function submitIdentity(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true); setError("");
+    try {
+      await security.liftAccountHold(emailCode,
+        identityMethod === "questions" ? answers : undefined,
+        identityMethod === "phone" ? phoneCode : undefined);
+      dialog.current?.close();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not lift the hold.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const onHold = !!security.identity?.onHold;
+  const title = mode === "warning" ? `Place account on hold: warning ${warning} of 3`
+    : mode === "email" ? "Confirm through your email"
+    : "Confirm your identity";
+
+  return <>
+    <div className="encryption-actions" role="group" aria-label="Account hold actions">
+      {!onHold
+        ? <button className="pill" type="button" onClick={startHold}><ShieldAlert size={15} />Place account on hold</button>
+        : <button className="pill" type="button" onClick={startLift}><ShieldCheck size={15} />Lift account hold</button>}
+    </div>
+    <p className="encryption-hint">{onHold
+      ? "Your account is on hold: decrypting files, resetting your symmetric key, and changing your bound email are blocked. Encrypting files, and changing your phone number or password, are still allowed."
+      : "Blocks decryption, resetting your symmetric key, and changing your bound email until you lift it. Use this if you suspect your account is compromised."}</p>
+    <dialog ref={dialog} className="auth-dialog key-dialog" aria-labelledby="hold-dialog-title" onClose={clearDialog}>
+      <button className="close-dialog" type="button" aria-label="Close dialog" onClick={() => dialog.current?.close()}><X size={20} /></button>
+      <h2 ref={heading} tabIndex={-1} id="hold-dialog-title">{title}</h2>
+      {mode === "warning" && <form key={warning} onSubmit={submitWarning}>
+        <p className="key-warning" role="alert">{warning === 1 ? "While on hold, you will not be able to decrypt files, reset your symmetric key, or change your bound email." : warning === 2 ? "If you have lost your phone for your bound phone number, do not choose this option -- you may not be able to lift the hold." : "Final warning: continuing places your account on hold right now."}</p>
+        <label className="key-confirmation"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} required />{warning === 1 ? "I understand what will be blocked." : warning === 2 ? "I understand the phone number warning." : "I choose to place my account on hold."}</label>
+        <div className="dialog-actions"><button className="pill" type="button" onClick={() => dialog.current?.close()}>Cancel</button><button className="run-button key-danger-button" type="submit" disabled={busy || !acknowledged}>{busy ? "Placing hold..." : warning === 3 ? "Place my account on hold" : "Next warning"}</button></div>
+      </form>}
+      {mode === "email" && <form onSubmit={submitEmail}>
+        <p>Approve lifting this hold using your account's bound email.</p>
+        {!emailRequested ? <button className="run-button" type="button" onClick={() => {
+            security.requestKeyResetConfirmation().then(() => setEmailRequested(true))
+              .catch(failure => setError(failure instanceof Error ? failure.message : "Could not send a code."));
+          }}>Request email code</button> : <>
+          <label htmlFor="hold-email-code">Email confirmation code</label><input id="hold-email-code" autoComplete="one-time-code" value={emailCode} onChange={event => setEmailCode(event.target.value)} required />
+          <button className="run-button" type="submit">Continue</button>
+        </>}
+      </form>}
+      {mode === "identity" && <form onSubmit={submitIdentity}>
+        <IdentityStep security={security} method={identityMethod} setMethod={setIdentityMethod} answers={answers} setAnswers={setAnswers}
+          phoneCode={phoneCode} setPhoneCode={setPhoneCode} phoneCodeRequested={phoneCodeRequested} setPhoneCodeRequested={setPhoneCodeRequested} setError={setError} />
+        <div className="dialog-actions"><button className="pill" type="button" onClick={() => goTo("email")}>Back</button><button className="run-button" type="submit" disabled={busy}>{busy ? "Lifting hold..." : "Lift hold"}</button></div>
+      </form>}
+      {error && <p className="upload-error" role="alert">{error}</p>}
     </dialog>
   </>;
 }
