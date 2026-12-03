@@ -7,11 +7,13 @@ import type { FilesGateway } from "./ports";
 // they are temporary and live only in this page. Components call these actions and never touch the network.
 export function useFiles(gateway: FilesGateway, signedIn: boolean, reportError: (message: string) => void) {
   const [entries, setEntries] = useState<FileEntry[]>(DEFAULT_ENTRIES);
+  const [hasSymmetricKey, setHasSymmetricKey] = useState<boolean | null>(null);
 
   useEffect(() => {
-    if (!signedIn) { setEntries(DEFAULT_ENTRIES); return; }
+    if (!signedIn) { setEntries(DEFAULT_ENTRIES); setHasSymmetricKey(null); return; }
     let cancelled = false;
     gateway.listEntries().then(list => { if (!cancelled) setEntries(list); }).catch(() => {});
+    gateway.hasSymmetricKey().then(hasKey => { if (!cancelled) setHasSymmetricKey(hasKey); }).catch(() => {});
     return () => { cancelled = true; };
   }, [gateway, signedIn]);
 
@@ -37,6 +39,7 @@ export function useFiles(gateway: FilesGateway, signedIn: boolean, reportError: 
   return {
     entries,
     signedIn,
+    hasSymmetricKey,
 
     storeFile(parentId: string, file: File) {
       if (entries.some(entry => entry.parentId === parentId && entry.file === file)) return;
@@ -84,6 +87,23 @@ export function useFiles(gateway: FilesGateway, signedIn: boolean, reportError: 
 
     async contentOf(entry: FileEntry): Promise<Blob> {
       return entry.file ?? (entry.text !== undefined ? new Blob([entry.text], { type: "text/plain" }) : gateway.fileContent(entry.id));
+    },
+
+    // Signed-in only: encryption happens server-side against the file already saved there.
+    async encryptFile(entry: FileEntry, symmetricKey: string) {
+      await gateway.encryptFile(entry.id, symmetricKey);
+      setEntries(current => current.map(item => item.id === entry.id ? { ...item, encrypted: true } : item));
+    },
+
+    async decryptFile(entry: FileEntry, symmetricKey: string) {
+      await gateway.decryptFile(entry.id, symmetricKey);
+      setEntries(current => current.map(item => item.id === entry.id ? { ...item, encrypted: false } : item));
+    },
+
+    // Only call this when hasSymmetricKey is false -- creating a key when one already exists throws.
+    async createSymmetricKey(passphrase: string) {
+      await gateway.createSymmetricKey(passphrase);
+      setHasSymmetricKey(true);
     },
   };
 }

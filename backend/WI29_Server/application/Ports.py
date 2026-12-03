@@ -137,6 +137,11 @@ class SymmetricKeyVault(Protocol):
     structurally by Security's EncryptionManager -- Security.application.KeyRecord.KeyRecord satisfies the
     `Any` return types here, but this context never imports that class directly, only through this port).'''
 
+    def hasKey(self, username: str) -> bool: ...
+
+    # Raises CommonErrors.Errors.ConflictError if the user already has a key.
+    def createKey(self, username: str, passphrase: str) -> Any: ...
+
     # Returns (keyVersion, ciphertext); keyVersion must be stored alongside the ciphertext.
     def encryptContent(self, username: str, symmetricKey: str, plaintext: bytes) -> Tuple[int, bytes]: ...
 

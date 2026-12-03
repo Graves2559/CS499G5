@@ -36,7 +36,7 @@ export default function Home() {
   const [processing, setProcessing] = useState(false);
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const [authNotice, setAuthNotice] = useState("");
-  const [preferences, setPreferences] = useState<Preferences>({ encryption: false, lossless: true, background: "#0b0610" });
+  const [preferences, setPreferences] = useState<Preferences>({ lossless: true, background: "#0b0610" });
   const dialog = useRef<HTMLDialogElement>(null);
   const settingsDialog = useRef<HTMLDialogElement>(null);
 

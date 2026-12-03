@@ -7,7 +7,7 @@ are used (only their DB-backed repositories are faked), the same pattern as the 
 '''
 import pytest
 
-from CommonErrors.Errors import CorruptedDataError, UnauthorizedError, ValidationError
+from CommonErrors.Errors import ConflictError, CorruptedDataError, UnauthorizedError, ValidationError
 from Fakes import FakeHasher, FakeKeyRecords, FakeUsers
 from Security.application.EncryptionManager import EncryptionManager
 from Security.infrastructure.Cypher import Cypher
@@ -49,6 +49,24 @@ def test_case1_change_passphrase_without_security_questions_configured(keyServic
     code = confirm(keyService)
     keyService.changePassphrase(alice, code, PASSPHRASE, NEW_PASSPHRASE)
     assert vault.decryptContent("alice", NEW_PASSPHRASE, keyVersion, ciphertext) == b"diary entry"
+
+
+def test_has_key_is_false_until_a_key_is_created(keyService, alice):
+    assert keyService.hasKey("alice") is False
+    keyService.createKey(alice, PASSPHRASE)
+    assert keyService.hasKey("alice") is True
+
+
+def test_create_key_lets_that_passphrase_encrypt_content(keyService, vault, alice):
+    keyService.createKey(alice, PASSPHRASE)
+    keyVersion, ciphertext = vault.encryptContent("alice", PASSPHRASE, b"diary entry")
+    assert vault.decryptContent("alice", PASSPHRASE, keyVersion, ciphertext) == b"diary entry"
+
+
+def test_create_key_twice_is_rejected(keyService, alice):
+    keyService.createKey(alice, PASSPHRASE)
+    with pytest.raises(ConflictError, match="already exists"):
+        keyService.createKey(alice, NEW_PASSPHRASE)
 
 
 def test_case1_requires_correct_security_answers_when_configured(keyService, accounts, alice):

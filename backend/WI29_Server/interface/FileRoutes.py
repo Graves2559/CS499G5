@@ -7,6 +7,8 @@ HTTP routes for a signed-in user's folders and files (all need the session cooki
     PATCH /api/entries/{id}        {name?, description?, favorite?}   (favorite: files only)
     PUT   /api/files/{id}          multipart: parentId, name, description, file (create or replace)
     GET   /api/files/{id}/content  download the file content
+    POST  /api/files/{id}/encrypt  {symmetricKey}   encrypts this file's content in place
+    POST  /api/files/{id}/decrypt  {symmetricKey}   decrypts this file's content in place
 '''
 from typing import List, Optional, Union
 from urllib.parse import quote
@@ -16,7 +18,7 @@ from fastapi import APIRouter, Depends, File, Form, Header, Response, UploadFile
 from WI29_Server.application.AuthService import AuthService
 from WI29_Server.application.FileService import FileService
 from WI29_Server.domain.Files import MAX_FILE_BYTES, FileEntry, Folder
-from WI29_Server.interface.Schemas import EntryPatch, FolderBody
+from WI29_Server.interface.Schemas import EntryPatch, FolderBody, RotateKeyBody
 from WI29_Server.interface.Session import makeCurrentUser
 
 SYMMETRIC_KEY_HEADER = "X-Symmetric-Key"
@@ -69,5 +71,18 @@ def buildFileRouter(auth: AuthService, files: FileService) -> APIRouter:
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "no-store",
         })
+
+    # Encrypting your very first file transparently creates your symmetric key -- there is no separate
+    # "set up encryption" step. Rejected (ValidationError) if the file is already encrypted.
+    @router.post("/api/files/{entry_id}/encrypt")
+    def encryptFile(entry_id: str, body: RotateKeyBody, username: str = Depends(currentUser)):
+        files.encryptFile(username, entry_id, body.symmetricKey)
+        return {"id": entry_id, "encrypted": True}
+
+    # Rejected (ValidationError) if the file is not encrypted, CorruptedDataError on the wrong symmetricKey.
+    @router.post("/api/files/{entry_id}/decrypt")
+    def decryptFile(entry_id: str, body: RotateKeyBody, username: str = Depends(currentUser)):
+        files.decryptFile(username, entry_id, body.symmetricKey)
+        return {"id": entry_id, "encrypted": False}
 
     return router

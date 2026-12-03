@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction, type RefObject } from "react";
-import { X, Copy, LockKeyhole, UnlockKeyhole, RotateCcw } from "lucide-react";
+import { X, Copy, KeyRound, RotateCcw } from "lucide-react";
 import type { Preferences } from "../types";
 import type { Files } from "../application/useFiles";
 import FilesView from "./FilesView";
@@ -39,8 +39,8 @@ function SettingsContent({ preferences, onChange, files }: {
       {section === "Files" && <FilesView files={files} />}
       <div hidden={section !== "General"}>
         <h3>General</h3>
-        <div className="preference-row"><div><label htmlFor="image-video-encryption">Image &amp; video encryption</label></div><input id="image-video-encryption" className="preference-checkbox" type="checkbox" checked={preferences.encryption} onChange={e => onChange(current => ({ ...current, encryption: e.target.checked }))} /></div>
-        <EncryptionControls enabled={preferences.encryption} />
+        <div className="preference-row"><div><label>Resetting symmetric key</label></div></div>
+        <EncryptionControls files={files} />
         <div className="preference-row"><div><label htmlFor="lossless-conversion">Lossless format conversion</label></div><input id="lossless-conversion" className="preference-checkbox" type="checkbox" checked={preferences.lossless} onChange={e => onChange(current => ({ ...current, lossless: e.target.checked }))} /></div>
       </div>
       {section === "Appearance" && <>
@@ -64,10 +64,10 @@ function SettingsContent({ preferences, onChange, files }: {
   </div>;
 }
 
-function EncryptionControls({ enabled }: { enabled: boolean }) {
+function EncryptionControls({ files }: { files: Files }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [mode, setMode] = useState<"phone" | "phone-code" | "change" | "routes" | "credential" | "files" | "email" | "warning" | "key" | "decrypt" | null>(null);
+  const [mode, setMode] = useState<"create" | "routes" | "credential" | "files" | "email" | "warning" | "key" | null>(null);
   const [route, setRoute] = useState<"current" | "recovery" | "lost">("current");
   const [fileAction, setFileAction] = useState<"preserve" | "delete">("preserve");
   const [hasKey, setHasKey] = useState(false);
@@ -75,7 +75,6 @@ function EncryptionControls({ enabled }: { enabled: boolean }) {
   const [displayKey, setDisplayKey] = useState("");
   const [recoveryCode, setRecoveryCode] = useState("");
   const [enteredKey, setEnteredKey] = useState("");
-  const [phone, setPhone] = useState("");
   const [verificationCode, setVerificationCode] = useState("");
   const [emailRequested, setEmailRequested] = useState(false);
   const [warning, setWarning] = useState(1);
@@ -98,7 +97,6 @@ function EncryptionControls({ enabled }: { enabled: boolean }) {
     setDisplayKey("");
     setRecoveryCode("");
     setEnteredKey("");
-    setPhone("");
     setVerificationCode("");
     setEmailRequested(false);
     setWarning(1);
@@ -130,7 +128,6 @@ function EncryptionControls({ enabled }: { enabled: boolean }) {
     setSavedRecovery(false);
     setEnteredKey("");
     setVerificationCode("");
-    setPhone("");
     goTo("key");
   }
 
@@ -158,14 +155,7 @@ function EncryptionControls({ enabled }: { enabled: boolean }) {
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (mode === "phone") {
-      if (phone.replace(/\D/g, "").length < 7) { setError("Enter a phone number, including the country code."); return; }
-      setVerificationCode("");
-      goTo("phone-code");
-    } else if (mode === "phone-code") {
-      if (!/^\d{6}$/.test(verificationCode.trim())) { setError("Enter the six-digit phone code."); return; }
-      showNewKey();
-    } else if (mode === "credential") {
+    if (mode === "credential") {
       if (!enteredKey.trim()) { setError(route === "current" ? "Enter your current key." : "Enter your recovery code."); return; }
       setEnteredKey("");
       setVerificationCode("");
@@ -181,37 +171,31 @@ function EncryptionControls({ enabled }: { enabled: boolean }) {
       if (!acknowledged || (warning === 3 && deleteText !== "DELETE")) return;
       if (warning < 3) { setWarning(current => current + 1); setAcknowledged(false); setDeleteText(""); }
       else showNewKey();
-    } else if (mode === "decrypt") {
-      if (!enteredKey.trim()) { setError("Enter your symmetric key."); return; }
-      setEnteredKey("");
-      dialog.current?.close();
+    } else if (mode === "create") {
+      if (!enteredKey.trim()) { setError("Enter a symmetric key."); return; }
+      files.createSymmetricKey(enteredKey).then(() => {
+        setEnteredKey("");
+        dialog.current?.close();
+      }).catch(failure => setError(failure instanceof Error ? failure.message : "Could not create your key."));
     }
   }
 
-  const title = mode === "phone" ? "Add a phone number" : mode === "phone-code" ? "Confirm your phone number" : mode === "routes" ? "Reset symmetric key" : mode === "credential" ? (route === "current" ? "Enter your current key" : "Use a recovery code") : mode === "files" ? "Your encrypted files" : mode === "email" ? "Confirm through your email" : mode === "warning" ? `Delete encrypted files: warning ${warning} of 3` : mode === "change" ? "Change symmetric key?" : mode === "decrypt" ? "Decrypt with your key" : "Save your key and recovery code";
+  const title = mode === "create" ? "Create your symmetric key" : mode === "routes" ? "Reset symmetric key" : mode === "credential" ? (route === "current" ? "Enter your current key" : "Use a recovery code") : mode === "files" ? "Your encrypted files" : mode === "email" ? "Confirm through your email" : mode === "warning" ? `Delete encrypted files: warning ${warning} of 3` : "Save your key and recovery code";
   const fileOutcome = route !== "lost" ? "All encrypted files will be updated to use the new key." : fileAction === "preserve" ? "Keep existing encrypted files under the retired key. They remain locked unless you recover that key. The new key only applies to future encryption." : "Delete all files encrypted with your previous keys. The new key cannot recover them.";
 
   return <>
     <div className="encryption-actions" role="group" aria-label="Encryption actions">
-      <button className="pill" type="button" disabled={!enabled} onClick={() => { setResetting(false); goTo(hasKey ? "change" : "phone"); }}><LockKeyhole size={15} />Encrypt</button>
-      <button className="pill" type="button" disabled={!enabled} onClick={() => goTo("decrypt")}><UnlockKeyhole size={15} />Decrypt</button>
-      <button className="pill" type="button" disabled={!enabled} onClick={startReset}><RotateCcw size={15} />Reset key</button>
+      {files.hasSymmetricKey === false && <button className="pill" type="button" onClick={() => { setEnteredKey(""); goTo("create"); }}><KeyRound size={15} />Create key</button>}
+      {files.hasSymmetricKey === true && <button className="pill" type="button" onClick={startReset}><RotateCcw size={15} />Reset key</button>}
     </div>
-    {!enabled && <p className="encryption-hint">Turn on the encryption checkbox to use these controls.</p>}
-    {enabled && <p className="encryption-hint">One active key at a time. Retired keys cannot be used for new encryption.{hasKey && " Save your one-time recovery code separately from your key."}{retiredKeys > 0 && ` Retired keys with preserved files: ${retiredKeys}.`}</p>}
+    <p className="encryption-hint">One active key at a time. Retired keys cannot be used for new encryption.{hasKey && " Save your one-time recovery code separately from your key."}{retiredKeys > 0 && ` Retired keys with preserved files: ${retiredKeys}.`}</p>
     <dialog ref={dialog} className="auth-dialog key-dialog" aria-labelledby="key-dialog-title" onClose={clearDialog}>
       <button className="close-dialog" type="button" aria-label="Close key dialog" onClick={() => dialog.current?.close()}><X size={20} /></button>
       <h2 ref={heading} tabIndex={-1} id="key-dialog-title">{title}</h2>
-      {mode === "phone" && <form onSubmit={submit}>
-        <p><strong>Highly recommended:</strong> Add a phone number for account recovery. This is optional.</p>
-        <p className="key-warning"><strong>Warning:</strong> Without a linked phone number, you will have fewer options to recover your account if you lose access.</p>
-        <label htmlFor="key-phone">Phone number (optional)</label><input id="key-phone" type="tel" autoComplete="tel" placeholder="+1 555 123 4567" value={phone} onChange={event => setPhone(event.target.value)} required />
-        <div className="dialog-actions"><button className="pill" type="button" onClick={showNewKey}>Skip</button><button className="run-button" type="submit">Request phone code</button></div>
-      </form>}
-      {mode === "phone-code" && <form onSubmit={submit}>
-        <p>Enter the phone verification code for {phone}.</p>
-        <label htmlFor="key-phone-code">Phone verification code</label><input id="key-phone-code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={verificationCode} onChange={event => setVerificationCode(event.target.value)} required />
-        <div className="dialog-actions"><button className="pill" type="button" onClick={() => { setVerificationCode(""); goTo("phone"); }}>Back</button><button className="run-button" type="submit">Continue</button></div>
+      {mode === "create" && <form onSubmit={submit}>
+        <p>Choose a symmetric key to encrypt your files with. It is never stored on the server and cannot be recovered if lost -- save it somewhere safe.</p>
+        <label htmlFor="create-key-value">Symmetric key</label><input id="create-key-value" type="password" autoComplete="off" value={enteredKey} onChange={event => { setEnteredKey(event.target.value); setError(""); }} required />
+        <div className="dialog-actions"><button className="pill" type="button" onClick={() => dialog.current?.close()}>Cancel</button><button className="run-button" type="submit">Create key</button></div>
       </form>}
       {mode === "routes" && <>
         <p>Choose how to reset your key. Every option requires confirmation through the email already bound to your account.</p>
@@ -267,17 +251,7 @@ function EncryptionControls({ enabled }: { enabled: boolean }) {
         {resetting && <><h3>File handling for this reset</h3><div className="table-scroll"><table className="details-table key-file-summary"><thead><tr><th>Plaintext</th><th>Ciphertext</th></tr></thead><tbody><tr><td>Unencrypted files stay unchanged.</td><td>{fileOutcome}</td></tr></tbody></table></div></>}
         <div className="dialog-actions"><button className="pill" type="button" onClick={() => dialog.current?.close()}>Cancel</button><button className="run-button" type="button" disabled={!savedKey || !savedRecovery} onClick={() => { setHasKey(true); if (resetting && route === "lost" && fileAction === "preserve") setRetiredKeys(current => current + 1); if (resetting && route === "lost" && fileAction === "delete") setRetiredKeys(0); dialog.current?.close(); }}>Done</button></div>
       </>}
-      {mode === "change" && <>
-        <p>You have already created a key in this session. Do you want to change it?</p>
-        <p>Changing it follows the same reset process and requires confirmation through your bound email.</p>
-        <div className="dialog-actions"><button className="pill" type="button" onClick={() => dialog.current?.close()}>Keep current key</button><button className="run-button" type="button" onClick={startReset}>Change key</button></div>
-      </>}
-      {mode === "decrypt" && <form onSubmit={submit}>
-        <label htmlFor="decrypt-key">Symmetric key</label>
-        <input id="decrypt-key" type="password" autoComplete="off" placeholder="Paste your symmetric key" value={enteredKey} onChange={event => { setEnteredKey(event.target.value); setError(""); setNotice(""); }} required aria-invalid={!!error} aria-describedby={error ? "decrypt-key-error" : undefined} />
-        <div className="dialog-actions"><button className="pill" type="button" onClick={() => dialog.current?.close()}>Cancel</button><button className="run-button" type="submit">Decrypt</button></div>
-      </form>}
-      {error && <p id="decrypt-key-error" className="upload-error" role="alert">{error}</p>}
+      {error && <p className="upload-error" role="alert">{error}</p>}
       {notice && <p className="status-note" role="status">{notice}</p>}
     </dialog>
   </>;

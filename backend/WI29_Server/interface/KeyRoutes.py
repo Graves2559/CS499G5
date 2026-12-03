@@ -3,6 +3,8 @@ KeyRoutes.py
 
 HTTP routes for a signed-in user's symmetric-key encryption (all need the session cookie):
     PATCH /api/me/encryption              {encryptChoice}
+    GET   /api/security/key                whether this account has a symmetric key yet
+    POST  /api/security/key                {passphrase}       creates the account's first symmetric key
     POST  /api/security/questions          {questions}        set up/replace security-question answers
     POST  /api/security/reset/request      RQ4: emails a confirmation code, required by every route below
     POST  /api/security/reset/passphrase   {confirmationCode, oldPassphrase, newPassphrase, securityAnswers?}  (Case 1)
@@ -20,8 +22,8 @@ from WI29_Server.application.AuthService import AuthService
 from WI29_Server.application.FileService import FileService
 from WI29_Server.application.KeyService import KeyService
 from WI29_Server.interface.Schemas import (
-    ChangePassphraseBody, EncryptChoiceBody, GenerateRecoveryCodeBody, RecoverWithCodeBody, RotateKeyBody,
-    SecurityQuestionsBody, WipeAndReprovisionBody,
+    ChangePassphraseBody, CreateKeyBody, EncryptChoiceBody, GenerateRecoveryCodeBody, RecoverWithCodeBody,
+    RotateKeyBody, SecurityQuestionsBody, WipeAndReprovisionBody,
 )
 from WI29_Server.interface.Session import makeCurrentUser
 
@@ -40,6 +42,17 @@ def buildKeyRouter(auth: AuthService, keys: KeyService, files: FileService) -> A
     def setEncryptChoice(body: EncryptChoiceBody, username: str = Depends(currentUser)):
         auth.setEncryptChoice(currentAccount(username), body.encryptChoice)
         return {"encryptChoice": body.encryptChoice}
+
+    @router.get("/api/security/key")
+    def keyStatus(username: str = Depends(currentUser)):
+        return {"hasKey": keys.hasKey(username)}
+
+    # Not RQ4-gated: there is nothing yet to protect by requiring a confirmation code. Rejected
+    # (ConflictError) if a key already exists -- use the reset routes below to replace one instead.
+    @router.post("/api/security/key")
+    def createKey(body: CreateKeyBody, username: str = Depends(currentUser)):
+        keys.createKey(currentAccount(username), body.passphrase)
+        return {"ok": True}
 
     @router.post("/api/security/questions")
     def setupSecurityQuestions(body: SecurityQuestionsBody, username: str = Depends(currentUser)):

@@ -70,6 +70,10 @@ class GenerateRecoveryCodeBody(BaseModel):
     passphrase: str = Field(max_length=500)
 
 
+class CreateKeyBody(BaseModel):
+    passphrase: str = Field(max_length=500)
+
+
 class RecoverWithCodeBody(BaseModel):
     confirmationCode: str = Field(max_length=10)
     recoveryCode: str = Field(max_length=200)

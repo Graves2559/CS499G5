@@ -26,6 +26,15 @@ class KeyService:
     def requestResetConfirmation(self, username: str) -> str:
         return self.vault.requestResetConfirmation(username)
 
+    def hasKey(self, username: str) -> bool:
+        return self.vault.hasKey(username)
+
+    # Explicitly creates the user's first symmetric key. Not RQ4-gated: there is nothing yet to protect by
+    # requiring a confirmation code. Raises ConflictError if a key already exists -- use changePassphrase
+    # (Case 1) or the reset flow to replace an existing key instead.
+    def createKey(self, user: Account, passphrase: str):
+        self.vault.createKey(user.getUsername(), passphrase)
+
     def setupSecurityQuestions(self, user: Account, questionAnswers: dict):
         self.accounts.setupSecurityQuestions(user, questionAnswers)
 

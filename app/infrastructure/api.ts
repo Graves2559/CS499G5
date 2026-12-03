@@ -51,6 +51,16 @@ export const api: AuthGateway & FilesGateway & AIGateway = {
     await request(`/api/files/${encodeURIComponent(id)}`, { method: "PUT", body: form });
   },
   async fileContent(id) { return (await request(`/api/files/${encodeURIComponent(id)}/content`)).blob(); },
+  async encryptFile(id, symmetricKey) {
+    await request(`/api/files/${encodeURIComponent(id)}/encrypt`, { method: "POST", ...json({ symmetricKey }) });
+  },
+  async decryptFile(id, symmetricKey) {
+    await request(`/api/files/${encodeURIComponent(id)}/decrypt`, { method: "POST", ...json({ symmetricKey }) });
+  },
+  async hasSymmetricKey() { return (await (await request("/api/security/key")).json()).hasKey; },
+  async createSymmetricKey(passphrase) {
+    await request("/api/security/key", { method: "POST", ...json({ passphrase }) });
+  },
   async listModels(): Promise<AIModel[]> { return (await request("/api/ai/models")).json(); },
   async process(req: AIProcessRequest): Promise<AIProcessResult> {
     const form = new FormData();

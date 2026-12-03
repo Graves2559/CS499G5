@@ -84,6 +84,62 @@ def test_rotating_the_key_keeps_every_encrypted_file_readable_under_the_same_pas
     assert service.getContent(ALICE, "doc3")[0] == b"%PDF-1.7\nnot encrypted"
 
 
+def test_encrypting_an_existing_plaintext_file_moves_it_to_ciphertext(service):
+    plaintext = b"not yet encrypted"
+    service.putFile(ALICE, "doc1", "input", "notes.txt", "", plaintext)
+
+    service.encryptFile(ALICE, "doc1", PASSPHRASE)
+
+    stored = [e for e in service.listEntries(ALICE) if e.id == "doc1"][0]
+    assert stored.keyVersion == 1
+    assert service.content.blobs[stored.mediaId] != plaintext
+    assert service.getContent(ALICE, "doc1", symmetricKey=PASSPHRASE)[0] == plaintext
+
+
+def test_encrypting_your_first_file_ever_creates_your_symmetric_key(service, vault):
+    service.putFile(ALICE, "doc1", "input", "notes.txt", "", b"hello")
+    assert vault.keyRecords.getCurrent(ALICE) is None
+
+    service.encryptFile(ALICE, "doc1", PASSPHRASE)
+
+    assert vault.keyRecords.getCurrent(ALICE) is not None
+
+
+def test_encrypting_an_already_encrypted_file_is_rejected(service):
+    service.putFile(ALICE, "doc1", "input", "notes.txt", "", b"secret", symmetricKey=PASSPHRASE)
+    with pytest.raises(ValidationError, match="already encrypted"):
+        service.encryptFile(ALICE, "doc1", PASSPHRASE)
+
+
+def test_encrypting_without_a_symmetric_key_is_rejected(service):
+    service.putFile(ALICE, "doc1", "input", "notes.txt", "", b"hello")
+    with pytest.raises(ValidationError, match="Enter your symmetric key"):
+        service.encryptFile(ALICE, "doc1", "")
+
+
+def test_decrypting_an_encrypted_file_moves_it_back_to_plaintext(service):
+    plaintext = b"secret diary entry"
+    service.putFile(ALICE, "doc1", "input", "notes.txt", "", plaintext, symmetricKey=PASSPHRASE)
+
+    service.decryptFile(ALICE, "doc1", PASSPHRASE)
+
+    stored = [e for e in service.listEntries(ALICE) if e.id == "doc1"][0]
+    assert stored.keyVersion is None
+    assert service.getContent(ALICE, "doc1")[0] == plaintext
+
+
+def test_decrypting_with_the_wrong_symmetric_key_is_rejected(service):
+    service.putFile(ALICE, "doc1", "input", "notes.txt", "", b"secret", symmetricKey=PASSPHRASE)
+    with pytest.raises(CorruptedDataError):
+        service.decryptFile(ALICE, "doc1", "wrong passphrase")
+
+
+def test_decrypting_a_plaintext_file_is_rejected(service):
+    service.putFile(ALICE, "doc1", "input", "notes.txt", "", b"not encrypted")
+    with pytest.raises(ValidationError, match="not encrypted"):
+        service.decryptFile(ALICE, "doc1", PASSPHRASE)
+
+
 def test_encryption_unavailable_without_a_vault():
     folders = FakeFolders()
     svc = FileService(folders, FakeFileIndex(folders), FakeContent())  # no vault configured

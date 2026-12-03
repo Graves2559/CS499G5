@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Plus, X, FileText, Download, Folder, FolderPlus, MoreHorizontal, Pencil, ChevronRight, ArrowLeft, Star, ArrowUp, ArrowDown } from "lucide-react";
+import { Plus, X, FileText, Download, Folder, FolderPlus, LockKeyhole, MoreHorizontal, Pencil, ChevronRight, ArrowLeft, Star, ArrowUp, ArrowDown, UnlockKeyhole } from "lucide-react";
 import type { FileEntry } from "../types";
 import type { Files } from "../application/useFiles";
 import { FAVORITES_FOLDER, FAVORITES_ID, bytesOf, formatBytes, itemsIn, nameProblem, sortEntries, typeLabel, type SortMetric } from "../domain/files";
@@ -16,7 +16,11 @@ export default function FilesView({ files }: { files: Files }) {
   const [description, setDescription] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [keyAction, setKeyAction] = useState<{ entry: FileEntry; mode: "encrypt" | "decrypt" } | null>(null);
+  const [keyValue, setKeyValue] = useState("");
+  const [keyError, setKeyError] = useState("");
   const editorDialog = useRef<HTMLDialogElement>(null);
+  const keyDialog = useRef<HTMLDialogElement>(null);
   const contextMenu = useRef<HTMLDivElement>(null);
   const menuTrigger = useRef<HTMLElement | null>(null);
   const withFavorites = [FAVORITES_FOLDER, ...entries];
@@ -73,6 +77,22 @@ export default function FilesView({ files }: { files: Files }) {
     try { saveDownload(await files.contentOf(entry), entry.name); }
     catch (failure) { setNotice(failure instanceof Error ? failure.message : "Could not download this file."); }
   }
+  function startKeyAction(entry: FileEntry, mode: "encrypt" | "decrypt") {
+    setMenu(null); setKeyValue(""); setKeyError(""); setKeyAction({ entry, mode });
+    keyDialog.current?.showModal();
+  }
+  async function submitKey(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!keyAction) return;
+    if (!keyValue.trim()) { setKeyError("Enter your symmetric key."); return; }
+    try {
+      if (keyAction.mode === "encrypt") await files.encryptFile(keyAction.entry, keyValue);
+      else await files.decryptFile(keyAction.entry, keyValue);
+      keyDialog.current?.close();
+    } catch (failure) {
+      setKeyError(failure instanceof Error ? failure.message : "Could not update encryption for this file.");
+    }
+  }
   function fileSize(entry: FileEntry) {
     return entry.kind === "folder" ? `${itemsIn(entries, entry.id).length} items` : formatBytes(bytesOf(entry));
   }
@@ -107,11 +127,25 @@ export default function FilesView({ files }: { files: Files }) {
       {menuEntry.id !== FAVORITES_ID && <button role="menuitem" onClick={() => edit(menuEntry)}><Pencil size={16} />Edit details</button>}
       {menuEntry.kind === "file" && <button role="menuitem" onClick={() => toggleFavorite(menuEntry)}><Star size={16} fill={menuEntry.favorite ? "currentColor" : "none"} />{menuEntry.favorite ? "Remove from favorites" : "Add to favorites"}</button>}
       {menuEntry.kind === "file" && <button role="menuitem" onClick={() => download(menuEntry)}><Download size={16} />Download</button>}
+      {menuEntry.kind === "file" && signedIn && (menuEntry.encrypted
+        ? <button role="menuitem" onClick={() => startKeyAction(menuEntry, "decrypt")}><UnlockKeyhole size={16} />Decrypt</button>
+        : <button role="menuitem" onClick={() => startKeyAction(menuEntry, "encrypt")}><LockKeyhole size={16} />Encrypt</button>)}
     </div>}
     <dialog ref={editorDialog} className="auth-dialog file-editor" aria-labelledby="file-editor-title" onCancel={() => setError("")}>
       <button className="close-dialog" aria-label="Close file details" onClick={() => editorDialog.current?.close()}><X size={20} /></button>
       <h2 id="file-editor-title">{editId ? "Edit details" : "New folder"}</h2>
       <form onSubmit={submit}><label htmlFor="entry-name">Name</label><input id="entry-name" autoFocus value={name} maxLength={120} readOnly={protectedFolder} onChange={e => setName(e.target.value)} required />{protectedFolder && <p className="muted-copy">The Input and Output folder names are fixed.</p>}<label htmlFor="entry-description">Description <span className="optional-label">(optional)</span></label><textarea id="entry-description" value={description} maxLength={300} onChange={e => setDescription(e.target.value)} />{error && <p className="upload-error" role="alert">{error}</p>}<div className="dialog-actions"><button className="pill" type="button" onClick={() => editorDialog.current?.close()}>Cancel</button><button className="run-button" type="submit">{editId ? "Save changes" : "Create folder"}</button></div></form>
+    </dialog>
+    <dialog ref={keyDialog} className="auth-dialog file-editor" aria-labelledby="file-key-title" onClose={() => { setKeyAction(null); setKeyValue(""); setKeyError(""); }}>
+      <button className="close-dialog" aria-label="Close" onClick={() => keyDialog.current?.close()}><X size={20} /></button>
+      <h2 id="file-key-title">{keyAction?.mode === "decrypt" ? "Decrypt this file" : "Encrypt this file"}</h2>
+      <form onSubmit={submitKey}>
+        <label htmlFor="file-key-value">Symmetric key</label>
+        <input id="file-key-value" type="password" autoComplete="off" value={keyValue} onChange={e => { setKeyValue(e.target.value); setKeyError(""); }} required />
+        {keyAction?.mode === "encrypt" && <p className="muted-copy">Encrypting your first file creates your symmetric key. It is never stored and cannot be recovered -- save it somewhere safe.</p>}
+        {keyError && <p className="upload-error" role="alert">{keyError}</p>}
+        <div className="dialog-actions"><button className="pill" type="button" onClick={() => keyDialog.current?.close()}>Cancel</button><button className="run-button" type="submit">{keyAction?.mode === "decrypt" ? "Decrypt" : "Encrypt"}</button></div>
+      </form>
     </dialog>
   </section>;
 }

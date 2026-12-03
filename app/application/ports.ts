@@ -21,6 +21,14 @@ export interface FilesGateway {
   // Creates the file, or replaces its content when the id already exists.
   putFile(id: string, parentId: string, name: string, content: Blob): Promise<void>;
   fileContent(id: string): Promise<Blob>;
+  // Encrypts/decrypts this file's content in place under symmetricKey. Throws if the file's current
+  // encrypted state doesn't match (already encrypted / not encrypted) or the symmetricKey is wrong.
+  encryptFile(id: string, symmetricKey: string): Promise<void>;
+  decryptFile(id: string, symmetricKey: string): Promise<void>;
+  // Whether this account has created its symmetric key yet.
+  hasSymmetricKey(): Promise<boolean>;
+  // Creates the account's first symmetric key. Throws (e.g. a key already exists) via ApiError.
+  createSymmetricKey(passphrase: string): Promise<void>;
 }
 
 export type AIOperation = "ocr" | "llm" | "both";
