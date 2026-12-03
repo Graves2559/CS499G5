@@ -306,20 +306,44 @@ function rowsToRecord(rows: { question: string; answer: string }[]): Record<stri
   return record;
 }
 
+// RQ5: generic, commonly-used security questions offered in the dropdown -- answers are still freeform text.
+const GENERIC_SECURITY_QUESTIONS = [
+  "What was the name of your first pet?",
+  "What is your mother's maiden name?",
+  "What was the name of your elementary school?",
+  "What city were you born in?",
+  "What was the make and model of your first car?",
+  "What is your favorite book?",
+  "What was your childhood nickname?",
+  "What street did you grow up on?",
+  "What was your favorite food as a child?",
+  "Who was your childhood best friend?",
+];
+
 function QuestionAnswerFields({ rows, setRows }: {
   rows: { question: string; answer: string }[];
   setRows: (rows: { question: string; answer: string }[]) => void;
 }) {
   return <div className="question-answer-fields">
-    {rows.map((row, index) => <div className="question-answer-row" key={index}>
-      <label htmlFor={`security-question-${index}`}>Question {index + 1}</label>
-      <input id={`security-question-${index}`} value={row.question}
-             onChange={event => setRows(rows.map((item, i) => i === index ? { ...item, question: event.target.value } : item))} required />
-      <label htmlFor={`security-answer-${index}`}>Answer</label>
-      <input id={`security-answer-${index}`} value={row.answer}
-             onChange={event => setRows(rows.map((item, i) => i === index ? { ...item, answer: event.target.value } : item))} required />
-      {rows.length > 1 && <button className="pill" type="button" onClick={() => setRows(rows.filter((_, i) => i !== index))}>Remove</button>}
-    </div>)}
+    {rows.map((row, index) => {
+      // Each row only offers questions not already chosen in another row, so the same question can't be
+      // picked twice (the backend stores these in a dict keyed by question text -- a duplicate would
+      // silently collapse into one entry).
+      const chosenElsewhere = rows.filter((_, i) => i !== index).map(item => item.question);
+      const options = GENERIC_SECURITY_QUESTIONS.filter(question => question === row.question || !chosenElsewhere.includes(question));
+      return <div className="question-answer-row" key={index}>
+        <label htmlFor={`security-question-${index}`}>Question {index + 1}</label>
+        <select id={`security-question-${index}`} value={row.question}
+                onChange={event => setRows(rows.map((item, i) => i === index ? { ...item, question: event.target.value } : item))} required>
+          <option value="" disabled>Choose a security question</option>
+          {options.map(question => <option key={question} value={question}>{question}</option>)}
+        </select>
+        <label htmlFor={`security-answer-${index}`}>Answer</label>
+        <input id={`security-answer-${index}`} value={row.answer}
+               onChange={event => setRows(rows.map((item, i) => i === index ? { ...item, answer: event.target.value } : item))} required />
+        {rows.length > 1 && <button className="pill" type="button" onClick={() => setRows(rows.filter((_, i) => i !== index))}>Remove</button>}
+      </div>;
+    })}
     {rows.length < 5 && <button className="pill" type="button" onClick={() => setRows([...rows, { question: "", answer: "" }])}>Add another question</button>}
   </div>;
 }
