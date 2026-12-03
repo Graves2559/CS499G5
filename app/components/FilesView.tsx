@@ -3,6 +3,7 @@ import { Plus, X, FileText, Download, Folder, FolderPlus, LockKeyhole, MoreHoriz
 import type { FileEntry } from "../types";
 import type { Files } from "../application/useFiles";
 import { FAVORITES_FOLDER, FAVORITES_ID, bytesOf, formatBytes, itemsIn, nameProblem, sortEntries, typeLabel, type SortMetric } from "../domain/files";
+import { generateSymmetricKey } from "../domain/symmetricKey";
 import { saveDownload } from "../infrastructure/download";
 
 export default function FilesView({ files }: { files: Files }) {
@@ -78,22 +79,28 @@ export default function FilesView({ files }: { files: Files }) {
     catch (failure) { setNotice(failure instanceof Error ? failure.message : "Could not download this file."); }
   }
   // Once the symmetric key is known for this session (created, or entered once below), reuse it silently --
-  // no need to ask again for every file.
+  // no need to ask again for every file. Encrypting specifically never needs the user to type a key at all:
+  // the first encryption on the account silently creates one (generated here, never asked for); only if a
+  // key already exists from an earlier session under a different passphrase does the guess fail, and only
+  // then do we fall back to asking. Decrypting always needs the correct existing key, so it still prompts
+  // whenever the key isn't already known this session.
   async function startKeyAction(entry: FileEntry, mode: "encrypt" | "decrypt") {
     setMenu(null);
-    if (files.symmetricKey) {
+    const known = files.symmetricKey ?? (mode === "encrypt" ? generateSymmetricKey() : null);
+    if (known) {
       setNotice("");
       try {
-        if (mode === "encrypt") await files.encryptFile(entry, files.symmetricKey);
-        else await files.decryptFile(entry, files.symmetricKey);
+        if (mode === "encrypt") await files.encryptFile(entry, known);
+        else await files.decryptFile(entry, known);
+        return;
       } catch (failure) {
-        // The remembered key might be stale/wrong for this file (or a decrypt genuinely needs re-entry) --
-        // fall back to asking once more rather than failing silently.
+        // The remembered (or freshly generated) key might be stale/wrong for this file -- fall back to
+        // asking once more rather than failing silently.
         setKeyValue(""); setKeyError(failure instanceof Error ? failure.message : "Could not update encryption for this file.");
         setKeyAction({ entry, mode });
         keyDialog.current?.showModal();
+        return;
       }
-      return;
     }
     setKeyValue(""); setKeyError(""); setKeyAction({ entry, mode });
     keyDialog.current?.showModal();
@@ -159,7 +166,7 @@ export default function FilesView({ files }: { files: Files }) {
       <form onSubmit={submitKey}>
         <label htmlFor="file-key-value">Symmetric key</label>
         <input id="file-key-value" type="password" autoComplete="off" value={keyValue} onChange={e => { setKeyValue(e.target.value); setKeyError(""); }} required />
-        {keyAction?.mode === "encrypt" && <p className="muted-copy">Encrypting your first file creates your symmetric key. It is never stored and cannot be recovered -- save it somewhere safe.</p>}
+        {keyAction?.mode === "encrypt" && <p className="muted-copy">A symmetric key already exists for your account from an earlier session -- enter it to encrypt this file too.</p>}
         {keyError && <p className="upload-error" role="alert">{keyError}</p>}
         <div className="dialog-actions"><button className="pill" type="button" onClick={() => keyDialog.current?.close()}>Cancel</button><button className="run-button" type="submit">{keyAction?.mode === "decrypt" ? "Decrypt" : "Encrypt"}</button></div>
       </form>

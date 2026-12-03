@@ -3,6 +3,7 @@ import { X, Copy, KeyRound, Phone, RotateCcw, ShieldAlert, ShieldCheck } from "l
 import type { Preferences } from "../types";
 import type { Files } from "../application/useFiles";
 import type { Security } from "../application/useSecurity";
+import { generateSymmetricKey } from "../domain/symmetricKey";
 import FilesView from "./FilesView";
 
 type SettingsModalProps = {
@@ -119,11 +120,6 @@ function IdentityStep({ security, method, setMethod, answers, setAnswers, phoneC
   </>;
 }
 
-function generateKey(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
-}
-
 function EncryptionControls({ files, security }: { files: Files; security: Security }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -176,7 +172,7 @@ function EncryptionControls({ files, security }: { files: Files; security: Secur
 
   async function createKey() {
     setBusy(true); setError("");
-    const key = generateKey();
+    const key = generateSymmetricKey();
     try {
       await files.createSymmetricKey(key);
       setDisplayKey(key);
@@ -213,7 +209,7 @@ function EncryptionControls({ files, security }: { files: Files; security: Secur
     if (!acknowledged || (warning === 3 && confirmText !== "RESET")) return;
     if (warning < 3) { setWarning(current => current + 1); setAcknowledged(false); return; }
     setBusy(true); setError("");
-    const key = generateKey();
+    const key = generateSymmetricKey();
     try {
       await security.resetSymmetricKey(emailCode, key,
         identityMethod === "questions" ? answers : undefined,
