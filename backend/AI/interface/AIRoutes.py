@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, File as UploadFileDependency, Form, UploadFile
+from rapidocr import RapidOCR
 
 from CommonErrors.Errors import ExternalServiceError, ValidationError
 from AI.application.AIWorkflowService import AIOperation, AIWorkflowService
@@ -122,7 +123,12 @@ def buildAIRouter(
                 if llm_model_id is None:
                     raise ValidationError("llm_model_id is required for BOTH.")
                 catalog.require_model(llm_model_id, "summarizer")
-
+            if ocr_model_id != "rapidocr-standard":
+                #If its not rapidocr then we need to use rapidocr for text-line detection in order to create a full page
+                import rapidocr
+                detection = RapidOCR()
+                result = detection("image.png", use_det=True, use_cls=False, use_rec=False)
+                
             output_file = workflow.execute(
                 operation,
                 input_file,
