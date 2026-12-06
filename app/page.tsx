@@ -11,6 +11,9 @@ import InputPanel from "./components/InputPanel";
 import OutputPanel from "./components/OutputPanel";
 import AuthModal from "./components/AuthModal";
 import SettingsModal from "./components/SettingsModal";
+import ChatSidebar from "./components/ChatSideBar";
+import { useChats } from "./application/useChats";
+import { titleFor, type ChatSession } from "./domain/chats";
 
 export default function Home() {
   const [input, setInput] = useState<InputType>("Image");
@@ -68,6 +71,23 @@ export default function Home() {
   const files = useFiles(api, !!auth.user, setError);
   const security = useSecurity(api, !!auth.user);
 
+  const chats = useChats(api, !!auth.user, setError);
+
+const snapshot = (): ChatSession => ({ input, outputType, text, ocrText, summary, processingOptions, imageFile, pdfFile, outputImage, outputPdf, status });
+
+function showSession(session: ChatSession | null) {
+  if (!session) return;
+  setInput(session.input); setOutputType(session.outputType); setText(session.text); setOcrText(session.ocrText); setSummary(session.summary);
+  setProcessingOptions(current => ({ ...session.processingOptions, volume: current.volume }));
+  setImageFile(session.imageFile); setPdfFile(session.pdfFile); setOutputImage(session.outputImage); setOutputPdf(session.outputPdf);
+  setStatus(session.status); setError(""); setWord("");
+}
+
+function saveChat(changes: Partial<ChatSession>) {
+  const after: ChatSession = { ...snapshot(), ...changes };
+  chats.commit(after, titleFor(after));
+}
+
   useEffect(() => {
     api.listModels().then(availableModels => {
       setModels(availableModels);
@@ -85,6 +105,7 @@ export default function Home() {
     // Clear what the previous user had on screen
     setText(""); setOcrText(""); setSummary(""); setImageFile(null); setPdfFile(null); setOutputImage(null); setOutputPdf(null);
     setStatus(""); setError("");
+    showSession(chats.reset());
   }
 
   const activeFile = input === "PDF" ? pdfFile : imageFile;
@@ -122,10 +143,12 @@ export default function Home() {
         setSummary("");
         setOutputType("Text");
         setStatus("OCR complete. Click Summarize below the recognized text when ready.");
+        saveChat({ ocrText: result.data, summary: "", outputType: "Text", outputImage: input === "Image" ? imageFile : outputImage, outputPdf: input === "PDF" ? pdfFile : outputPdf });
       } else {
         setSummary(result.data);
         setOutputType("Summary");
         setStatus("Summary ready.");
+        saveChat({ summary: result.data, outputType: "Summary" });
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not process this.");
@@ -155,12 +178,14 @@ export default function Home() {
       files.storeFile("output", activeFile);
       setOutputImage(activeFile);
       setStatus("Image ready.");
+      saveChat({ outputImage: activeFile });
       return;
     }
     if (outputType === "PDF" && input === "PDF") {
       files.storeFile("output", activeFile);
       setOutputPdf(activeFile);
       setStatus("PDF ready.");
+      saveChat({ outputPdf: activeFile });
       return;
     }
     if (!selectedOcrModel) { setError("No OCR model is available."); return; }
@@ -194,6 +219,10 @@ export default function Home() {
       <aside className="sidebar" aria-label="Recent chats">
         <div className="sidebar-heading"><h2>Recent</h2><button className="pill"><Plus size={13} />New chat</button></div>
       </aside>
+      <ChatSidebar chats={chats.chats} activeId={chats.activeId}
+        onNew={() => showSession(chats.create(snapshot()))}
+        onSelect={async id => showSession(await chats.select(id, snapshot()))}
+        onDelete={id => showSession(chats.remove(id, snapshot()))} />
       <main className="panels">
         <InputPanel
           input={input}

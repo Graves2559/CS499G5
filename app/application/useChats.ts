@@ -5,13 +5,7 @@ import {
 } from "../domain/chats";
 import type { FilesGateway } from "./ports";
 
-// The chat history: one entry per chat tab. The page owns the live, on-screen state of the active chat and hands it
-// in whenever the active chat changes, so nothing is lost when switching. Actions that change the active chat return
-// the session the page should now show (or null when nothing changes).
-//
-// Signed in, each chat is saved through the existing files API (the same one useFiles uses) into the user's "Chats"
-// folder: one JSON file per chat, plus the image/PDF files. No new backend routes are needed. Signed out, chats
-// are temporary and live only in this page, like the Files view. A chat is saved when Run is clicked.
+
 export function useChats(gateway: FilesGateway, signedIn: boolean, reportError: (message: string) => void) {
   const [chats, setChats] = useState<Chat[]>(() => [newChat()]);
   const [activeId, setActiveId] = useState(() => chats[0]?.id ?? "");
@@ -101,14 +95,14 @@ export function useChats(gateway: FilesGateway, signedIn: boolean, reportError: 
     },
 
     create(current: ChatSession): ChatSession | null {
-      //if (isBlank(current)) return null;
-      const fresh = newChat();
+      if (isBlank(current)) return null;
+      const fresh = newChat(current.input, current.outputType);
       setChats(list => [fresh, ...keep(list, current)]);
       setActiveId(fresh.id);
       return fresh.session;
     },
 
-    // Async because a chat loaded from the server fetches its files the first time it is opened.
+    
     async select(id: string, current: ChatSession): Promise<ChatSession | null> {
       const target = chats.find(chat => chat.id === id);
       if (!target || id === activeId) return null;
@@ -140,7 +134,7 @@ export function useChats(gateway: FilesGateway, signedIn: boolean, reportError: 
       return next.session;
     },
 
-    // Signing out: the previous user's chats must not stay on screen (they stay saved on the server).
+    
     reset(): ChatSession {
       const fresh = newChat();
       setChats([fresh]); setActiveId(fresh.id);

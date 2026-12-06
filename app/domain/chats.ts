@@ -6,6 +6,7 @@ export type ChatSession = {
   input: InputType;
   outputType: OutputType;
   text: string;
+  ocrText: string
   summary: string;
   processingOptions: ProcessingOptions;
   imageFile: File | null;
@@ -32,13 +33,15 @@ export type Chat = {
 
 export const NEW_CHAT_TITLE = "New chat";
 
-export function emptySession(): ChatSession {
+export function emptySession(input: InputType = "Image", outputType: OutputType = "Text"): ChatSession {
   return {
-    input: "Image",
-    outputType: "Summary",
+    
+    input,
+    outputType,
     text: "",
+    ocrText:"",
     summary: "",
-    processingOptions: { ocr: true, llm: true, volume: 100, pdf: false, prompt: "" },
+    processingOptions: { volume: 100, pdf: false, prompt: "" },
     imageFile: null,
     pdfFile: null,
     outputImage: null,
@@ -47,13 +50,13 @@ export function emptySession(): ChatSession {
   };
 }
 
-export function newChat(): Chat {
-  return { id: crypto.randomUUID(), title: NEW_CHAT_TITLE, updatedAt: new Date().toISOString(), session: emptySession() };
+export function newChat(input: InputType = "Image",outputType: OutputType = "Text"): Chat {
+  return { id: crypto.randomUUID(), title: NEW_CHAT_TITLE, updatedAt: new Date().toISOString(), session: emptySession(input, outputType) };
 }
 
 // A chat with nothing in it does not need a second "New chat" next to it.
 export function isBlank(session: ChatSession): boolean {
-  return !session.text.trim() && !session.summary && !session.processingOptions.prompt.trim()
+  return !session.text.trim() && !session.ocrText && !session.summary && !session.processingOptions.prompt.trim()
     && !session.imageFile && !session.pdfFile && !session.outputImage && !session.outputPdf;
 }
 
@@ -72,7 +75,7 @@ export function byRecent(chats: Chat[]): Chat[] {
   return [...chats].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 }
 
-// ---- How a chat is saved: one JSON file per chat (plus one file per image/PDF) in the user's "Chats" folder ----
+
 export const CHATS_FOLDER = "chats";
 
 type TextSession = Omit<ChatSession, FileSlot>;
