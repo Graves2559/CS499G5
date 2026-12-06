@@ -10,6 +10,8 @@ from CommonErrors.Errors import ValidationError
 _USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]{3,32}$")
 _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _MAX_EMAIL_LENGTH = 200
+# E.164-ish: an optional leading +, then 7-15 digits (spaces/dashes stripped by the caller first).
+_PHONE_PATTERN = re.compile(r"^\+?\d{7,15}$")
 
 
 def checkPasswordStrength(password: str) -> bool:
@@ -34,3 +36,11 @@ def requireValidUsername(username: str):
 def requireValidEmail(email: str):
     if not _EMAIL_PATTERN.match(email) or len(email) > _MAX_EMAIL_LENGTH:
         raise ValidationError("Enter a valid email address.")
+
+
+# RQ6: a phone number is only ever used as a verification-code destination, not displayed/validated beyond
+# "looks like a phone number" -- the real check is whether the code sent to it comes back correct.
+def requireValidPhoneNumber(phoneNumber: str):
+    digitsAndPlus = re.sub(r"[\s().-]", "", phoneNumber or "")
+    if not _PHONE_PATTERN.match(digitsAndPlus):
+        raise ValidationError("Enter a valid phone number, including the country code.")

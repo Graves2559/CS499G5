@@ -1,7 +1,10 @@
 // Infrastructure: the only code that talks to the server (fetch, URLs, status codes). It implements the gateway
 // ports of the application layer, so nothing else needs to know how the server is reached.
 import type { AIModel, FileEntry } from "../types";
-import type { AIGateway, AIProcessRequest, AIProcessResult, AuthGateway, FilesGateway } from "../application/ports";
+import type {
+  AIGateway, AIProcessRequest, AIProcessResult, AuthGateway, FilesGateway, IdentityOptions, SecurityGateway,
+  SecurityQuestions,
+} from "../application/ports";
 
 export class ApiError extends Error {
   status: number;
@@ -23,7 +26,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
 
 const json = (body: unknown): RequestInit => ({ headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-export const api: AuthGateway & FilesGateway & AIGateway = {
+export const api: AuthGateway & FilesGateway & AIGateway & SecurityGateway & { speak(text: string): Promise<Blob> } = {
   async me() { return (await (await request("/api/me")).json()).username ?? null; },
   async login(username, password) {
     return (await (await request("/api/login", { method: "POST", ...json({ username, password }) })).json()).username;
@@ -50,7 +53,54 @@ export const api: AuthGateway & FilesGateway & AIGateway = {
     form.append("file", content, name);
     await request(`/api/files/${encodeURIComponent(id)}`, { method: "PUT", body: form });
   },
+  async speak(text) {
+    return (await request("/api/ai/speech", { method: "POST", ...json({ text }) })).blob();
+  },
   async fileContent(id) { return (await request(`/api/files/${encodeURIComponent(id)}/content`)).blob(); },
+  async encryptFile(id, symmetricKey) {
+    await request(`/api/files/${encodeURIComponent(id)}/encrypt`, { method: "POST", ...json({ symmetricKey }) });
+  },
+  async decryptFile(id, symmetricKey) {
+    await request(`/api/files/${encodeURIComponent(id)}/decrypt`, { method: "POST", ...json({ symmetricKey }) });
+  },
+  async hasSymmetricKey() { return (await (await request("/api/security/key")).json()).hasKey; },
+  async createSymmetricKey(passphrase) {
+    await request("/api/security/key", { method: "POST", ...json({ passphrase }) });
+  },
+  async securityQuestions(): Promise<SecurityQuestions> { return (await request("/api/security/questions")).json(); },
+  async setupSecurityQuestions(questions) {
+    await request("/api/security/questions", { method: "POST", ...json({ questions }) });
+  },
+  async identityOptions(): Promise<IdentityOptions> { return (await request("/api/security/identity-options")).json(); },
+  async requestPhoneVerification(phoneNumber) {
+    await request("/api/security/phone/request", { method: "POST", ...json({ phoneNumber }) });
+  },
+  async verifyPhoneNumber(code) {
+    await request("/api/security/phone/verify", { method: "POST", ...json({ code }) });
+  },
+  async requestPhoneIdentityCode() {
+    await request("/api/security/identity/phone-code", { method: "POST" });
+  },
+  async resetSecurityQuestions(confirmationCode, newQuestions, securityAnswers, phoneCode) {
+    await request("/api/security/questions/reset", {
+      method: "POST", ...json({ confirmationCode, newQuestions, securityAnswers, phoneCode }),
+    });
+  },
+  async requestKeyResetConfirmation() {
+    await request("/api/security/reset/request", { method: "POST" });
+  },
+  async resetSymmetricKey(confirmationCode, newPassphrase, securityAnswers, phoneCode) {
+    const result = await (await request("/api/security/key/reset", {
+      method: "POST", ...json({ confirmationCode, newPassphrase, securityAnswers, phoneCode }),
+    })).json();
+    return result.recoveryCode;
+  },
+  async placeAccountOnHold() {
+    await request("/api/account/hold", { method: "POST" });
+  },
+  async liftAccountHold(confirmationCode, securityAnswers, phoneCode) {
+    await request("/api/account/hold/lift", { method: "POST", ...json({ confirmationCode, securityAnswers, phoneCode }) });
+  },
   async listModels(): Promise<AIModel[]> { return (await request("/api/ai/models")).json(); },
   async process(req: AIProcessRequest): Promise<AIProcessResult> {
     const form = new FormData();

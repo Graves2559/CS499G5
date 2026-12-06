@@ -18,3 +18,4 @@ Pillow
 PyMuPDF
 transformers
 torch
+gTTS

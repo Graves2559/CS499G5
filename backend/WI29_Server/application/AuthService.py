@@ -11,7 +11,7 @@ abuse limits, and "what happens when someone signs in" on top.
 '''
 from typing import Callable, Optional
 
-from CommonErrors.Errors import TooManyRequestsError, UnauthorizedError, ValidationError
+from CommonErrors.Errors import TooManyRequestsError, UnauthorizedError
 from WI29_Server.application.Ports import Account, Accounts, AttemptLimiter, EmailSender, SessionStore
 
 
@@ -27,14 +27,12 @@ class AuthService:
     # onSignedIn(username) runs every time a session starts, e.g. to give a new user their default folders.
     def __init__(self, accounts: Accounts, sessions: SessionStore,
                  loginLimiter: AttemptLimiter, registerLimiter: AttemptLimiter,
-                 emailSender: Optional[EmailSender] = None, resendLimiter: Optional[AttemptLimiter] = None,
-                 onSignedIn: Optional[Callable[[str], None]] = None):
+                 emailSender: Optional[EmailSender] = None, onSignedIn: Optional[Callable[[str], None]] = None):
         self.accounts = accounts
         self.sessions = sessions
         self.loginLimiter = loginLimiter
         self.registerLimiter = registerLimiter
         self.emailSender = emailSender or _NoEmailSender()
-        self.resendLimiter = resendLimiter
         self.onSignedIn = onSignedIn
 
     # Creates the account if it does not exist yet. The registration password rule is not applied to it.
@@ -53,44 +51,50 @@ class AuthService:
         self.loginLimiter.reset(key)
         return self._startSession(user.getUsername())
 
-    # Creates the account and emails a verification code (RQ1). Does NOT sign in yet -- verifyRegistration()
-    # does that once the code is confirmed.
+    # Creates a PENDING registration and emails a verification code (RQ1 strict reading: nothing is created
+    # in `users` until completeRegistration succeeds). Does NOT sign in yet.
     def register(self, username: str, email: str, password: str) -> None:
         username, email = username.strip(), email.strip()
-        self.accounts.checkNewAccount(username, email)
         if self.registerLimiter.blocked("register"):
             raise TooManyRequestsError("Too many accounts created recently. Try again in a minute.")
+        # Validates (and raises) before recording against the limiter, so a malformed/conflicting attempt
+        # does not use up the quota -- only an attempt that actually creates a pending registration does.
+        code = self.accounts.beginRegistration(username, email, password)
         self.registerLimiter.record("register")
-        user = self.accounts.registerUser(username, email, password)
-        self._sendVerificationCode(user, email)
-
-    # Confirms the code from register() and signs in. Raises ValidationError on a wrong/expired code.
-    def verifyRegistration(self, username: str, code: str) -> str:
-        user = self._pendingUser(username)
-        self.accounts.verifyEmail(user, code)
-        return self._startSession(user.getUsername())
-
-    # Sends a fresh code to the same pending email (e.g. "Resend code"). Throttled separately from
-    # registerLimiter so repeatedly asking for a new code cannot be used to bypass it.
-    def resendVerificationCode(self, username: str):
-        key = username.strip().lower()
-        if self.resendLimiter and self.resendLimiter.blocked(key):
-            raise TooManyRequestsError("Please wait a bit before requesting another code.")
-        user = self._pendingUser(username)
-        if self.resendLimiter:
-            self.resendLimiter.record(key)
-        self._sendVerificationCode(user, user.getPendingEmail())
-
-    def _pendingUser(self, username: str) -> Account:
-        user = self.accounts.getUser(username.strip())
-        if user is None:
-            raise ValidationError("No pending registration for that account.")
-        return user
-
-    def _sendVerificationCode(self, user: Account, email: str):
-        code = self.accounts.requestEmailVerification(user, email)
         self.emailSender.send(email, "Your verification code",
                               f"Your verification code is {code}. It expires in 10 minutes.")
+
+    # Confirms the code from register() and signs in -- this is the moment the account actually starts
+    # existing. Raises ValidationError on a wrong/expired code, or no such pending registration.
+    def verifyRegistration(self, username: str, code: str) -> str:
+        user = self.accounts.completeRegistration(username.strip(), code)
+        return self._startSession(user.getUsername())
+
+    # Sends a fresh code to the same pending registration (e.g. "Resend code"). RQ7's 60s cooldown /
+    # 10-per-24h lockout (enforced inside requestEmailVerification) is what actually throttles this.
+    def resendVerificationCode(self, username: str):
+        email, code = self.accounts.resendRegistrationCode(username.strip())
+        self.emailSender.send(email, "Your verification code",
+                              f"Your verification code is {code}. It expires in 10 minutes.")
+
+    # RQ3: emails a reset code to the account's bound email, if `identifier` (username or email) matches one.
+    # Deliberately silent (no error, no distinguishable timing-independent signal) when it does not, so this
+    # cannot be used to find out which usernames/emails have accounts.
+    def requestPasswordReset(self, identifier: str):
+        found = self.accounts.requestPasswordReset(identifier.strip())
+        if found is None:
+            return
+        user, code = found
+        self.emailSender.send(user.getEmail(), "Your password reset code",
+                              f"Your password reset code is {code}. It expires in 10 minutes. "
+                              "If you did not request this, you can ignore this email.")
+
+    # RQ3: confirms the code and sets newPassword, then logs out every session on the account -- a
+    # successful reset means nobody (including whoever had been signed in, if the account was compromised)
+    # stays signed in under the old credentials.
+    def resetPassword(self, identifier: str, code: str, newPassword: str):
+        username = self.accounts.resetPassword(identifier.strip(), code, newPassword)
+        self.sessions.deleteAllForUser(username)
 
     def username(self, token: Optional[str]) -> Optional[str]:
         return self.sessions.username(token)

@@ -39,6 +39,12 @@ class InMemorySessionStore:
         with self._lock:
             self._sessions.pop(token, None)
 
+    def deleteAllForUser(self, username: str) -> None:
+        with self._lock:
+            for token, (sessionUsername, _) in list(self._sessions.items()):
+                if sessionUsername == username:
+                    del self._sessions[token]
+
 
 class SlidingWindowLimiter:
     def __init__(self, maxAttempts: int, windowSeconds: int, maxKeys: int = 1000,
