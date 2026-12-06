@@ -16,6 +16,8 @@ from AI.infrastructure.OllamaEngine import OllamaEngine
 from AI.infrastructure.OCRModelRouter import OCRModelRouter
 from AI.infrastructure.RapidOCREngine import RapidOCREngine
 from AI.infrastructure.CRNNEngine import CRNNEngine
+from AI.infrastructure.LineCropper import LineCropper
+from AI.infrastructure.LineSegmentingOCREngine import LineSegmentingOCREngine
 from AI.infrastructure.StaticModelCatalog import StaticModelCatalog
 from AI.infrastructure.TrOCREngine import TrOCREngine
 from Security.application.EncryptionManager import EncryptionManager
@@ -88,12 +90,11 @@ def buildContainer(settings: Optional[Settings] = None) -> Container:
     )
     keys = KeyService(userManager, vault)
     models = ModelCatalogService(StaticModelCatalog())
-    aiWorkflow = AIWorkflowService(
-        OCRService(OCRModelRouter({
-            "rapidocr-standard": RapidOCREngine(),
-            "trocr-handwritten": TrOCREngine(),
-            "CRNN": CRNNEngine(),
-        })),
-        LLMService(OllamaEngine()),
-    )
+    line_cropper = LineCropper()
+    ocr = OCRService(OCRModelRouter({
+        "rapidocr-standard": RapidOCREngine(),
+        "trocr-handwritten": LineSegmentingOCREngine(line_cropper, TrOCREngine()),
+        "CRNN": LineSegmentingOCREngine(line_cropper, CRNNEngine()),
+    }))
+    aiWorkflow = AIWorkflowService(ocr, LLMService(OllamaEngine()))
     return Container(s, auth, files, keys, models, aiWorkflow)

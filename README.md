@@ -27,6 +27,12 @@ The `ollama` service runs the actual model server; `OLLAMA_PULL_MODEL` in `.env`
 4. To add Qwen as a selectable summarizer, run `docker compose exec ollama ollama pull qwen2.5:7b` once.
 5. In the app, select OCR and summary models in Input's gear icon (⚙). Run OCR on an image or PDF; enter text or use **Summarize** below OCR output to call the selected LLM.
 
+### Use native Windows Ollama (GPU)
+
+The default `docker compose up -d --build` keeps using the Ollama container so teammates can run the app without installing Ollama. On this Windows machine, start the native Ollama app and run `.\scripts\start-native-ollama.ps1` from PowerShell to use it instead. The script starts Postgres/MongoDB, stops the Ollama container, builds the app with a temporary host override, and checks that the container can reach Ollama.
+
+If that connectivity check fails, set the Windows Ollama `OLLAMA_HOST` environment variable to `0.0.0.0:11434`, restart Ollama, and allow Docker/WSL traffic through Windows Firewall before rerunning the script. Binding to `0.0.0.0` can expose Ollama's unauthenticated API to your network; restrict firewall access to trusted traffic. To return to the teammate-compatible Docker setup, quit native Ollama first (it uses port 11434), then run `docker compose up -d --build` (do not use `down -v`).
+
 ## Accounts and saved files
 
 - Sign up in the Login dialog (username, email, password and a confirmation). Signing up emails a 6-digit verification code (expires in 10 minutes, 5 wrong guesses allowed, a "Resend code" button is throttled to 3 per minute); entering it signs you in. Without an `SMTP_HOST` in `.env`, codes are printed to the server logs instead of actually emailed (`docker logs wi29-server`) -- useful for local development. Sign in afterwards with your username or email. Passwords need at least 8 characters with an uppercase letter, a lowercase letter, a number and a symbol; they are stored only as hashes. Each user sees only their own files.
