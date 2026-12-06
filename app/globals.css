@@ -96,6 +96,12 @@
 .key-file-summary td { white-space: normal; overflow-wrap: anywhere; vertical-align: top; line-height: 1.5; }
 .key-dialog input[readonly] { color: var(--muted); }
 .key-dialog button:focus-visible { outline: 2px solid #b86add; outline-offset: 3px; }
+.auth-dialog select { width: 100%; border: 1px solid #403247; border-radius: 10px; background: #1c1522; color: var(--foreground); padding: 12px; font: inherit; margin-bottom: 10px; }
+.auth-dialog select:focus-visible { outline: 2px solid #b86add; outline-offset: 2px; }
+.question-answer-fields { display: flex; flex-direction: column; gap: 16px; margin: 6px 0 16px; }
+.question-answer-row { display: flex; flex-direction: column; gap: 4px; padding: 14px; border: 1px solid #403247; border-radius: 10px; }
+.question-answer-row select, .question-answer-row input { margin-bottom: 0; }
+.question-answer-row .pill { align-self: flex-start; margin-top: 6px; }
 
 /* Definition placement */
 .summary-layout { display: flex; flex: 1; gap: 14px; min-height: 0; }

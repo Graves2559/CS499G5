@@ -12,7 +12,7 @@ WI29_Server/application/KeyService.py, which composes this with UserLogin's Acco
 '''
 from typing import Tuple
 
-from CommonErrors.Errors import CorruptedDataError, NotFoundError
+from CommonErrors.Errors import ConflictError, CorruptedDataError, NotFoundError
 from Security.application.HelpDesk import HelpDesk
 from Security.application.KeyManager import KeyManager
 from Security.application.Ports import Cypher, KeyRecordRepository, ResetConfirmations
@@ -26,6 +26,18 @@ class EncryptionManager:
         self.keyManager = KeyManager(cypher)
         self.helpDesk = HelpDesk(self.keyManager)
         self.resetConfirmations = resetConfirmations
+
+    def hasKey(self, username: str) -> bool:
+        return self.keyRecords.getCurrent(username) is not None
+
+    # Explicitly creates this user's first symmetric key. Raises ConflictError if one already exists --
+    # ensureKey() alone would silently keep the existing key and ignore the new passphrase, which would be
+    # confusing for an explicit "create my key" action; use changePassphrase (Case 1) or the reset flow to
+    # replace an existing key instead.
+    def createKey(self, username: str, passphrase: str) -> KeyRecord:
+        if self.hasKey(username):
+            raise ConflictError("A symmetric key already exists for this account.")
+        return self.ensureKey(username, passphrase)
 
     # ===================== SECTION 1: encrypting/decrypting content =====================
     # Creates the user's first KeyRecord if they don't have one yet.
@@ -71,6 +83,12 @@ class EncryptionManager:
     # emailing it to the user's bound email is the caller's job.
     def requestResetConfirmation(self, username: str) -> str:
         return self.resetConfirmations.request(username)
+
+    # Public entry point for callers (WI29_Server's KeyService) that need this same "bound email" proof for
+    # something that is not itself a key operation -- lifting an account hold (RQ5) or resetting security
+    # questions (RQ9). _requireConfirmed below remains the one used internally by the key-reset cases.
+    def confirmReset(self, username: str, code: str) -> None:
+        self._requireConfirmed(username, code)
 
     def _requireConfirmed(self, username: str, confirmationCode: str):
         self.resetConfirmations.confirm(username, confirmationCode)

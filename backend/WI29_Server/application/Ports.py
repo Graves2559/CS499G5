@@ -12,7 +12,13 @@ from WI29_Server.domain.Files import FileEntry, Folder
 class Account(Protocol):
     def getUsername(self) -> str: ...
 
+    def getEmail(self) -> str: ...
+
     def getEncryptChoice(self) -> bool: ...
+
+    def getPhoneNumber(self) -> Optional[str]: ...
+
+    def isOnHold(self) -> bool: ...
 
 
 class Accounts(Protocol):
@@ -20,8 +26,6 @@ class Accounts(Protocol):
 
     def checkNewAccount(self, username: str, email: str) -> None:
         '''Raises ValidationError / ConflictError when the username or email cannot be used.'''
-
-    def registerUser(self, username: str, email: str, password: str) -> Account: ...
 
     def seedUser(self, username: str, email: str, password: str) -> None: ...
 
@@ -31,12 +35,16 @@ class Accounts(Protocol):
 
     def setEncryptChoice(self, user: Account, encryptChoice: bool) -> None: ...
 
-    # RQ1: starts (or restarts) binding `email` to the account; returns the code to send to that address.
-    def requestEmailVerification(self, user: Account, email: str) -> str: ...
+    # RQ1 (strict): stores a PENDING registration (not a real account yet) and returns the code to email.
+    # Raises ValidationError/ConflictError exactly like the old instant registerUser did.
+    def beginRegistration(self, username: str, email: str, password: str) -> str: ...
 
-    # RQ1: binds the pending email only when `code` is correct. Raises ValidationError otherwise (wrong,
-    # expired, or nothing pending).
-    def verifyEmail(self, user: Account, code: str) -> None: ...
+    # RQ1 (strict): confirms the code and creates the account for the first time. Raises ValidationError on a
+    # wrong/expired code, or when there is no such pending registration.
+    def completeRegistration(self, username: str, code: str) -> Account: ...
+
+    # Returns (email, code) for a pending registration, to email a fresh code (e.g. "Resend code").
+    def resendRegistrationCode(self, username: str) -> Tuple[str, str]: ...
 
     # RQ5/RQ8: sets up (or replaces) a user's security-question answers; verifies a set of candidate answers
     # (vacuously true if the user has none configured).
@@ -44,12 +52,58 @@ class Accounts(Protocol):
 
     def verifySecurityAnswers(self, user: Account, candidateAnswers: dict) -> bool: ...
 
+    def hasSecurityQuestions(self, user: Account) -> bool: ...
+
+    # The configured question TEXTS only (never answers/hashes).
+    def getSecurityQuestionTexts(self, user: Account) -> List[str]: ...
+
+    # RQ6: True only if security questions are configured AND not locked out (< 10 wrong lifetime attempts).
+    def hasUsableSecurityQuestions(self, user: Account) -> bool: ...
+
+    # RQ6: binds a phone number as the fallback identity proof, returning the code to text to it.
+    def requestPhoneVerification(self, user: Account, phoneNumber: str) -> str: ...
+
+    def verifyPhoneNumber(self, user: Account, code: str) -> None: ...
+
+    # RQ5/RQ6/RQ9/RQ12: re-sends a code to the already-bound phone number as a one-off identity proof.
+    # Raises ValidationError if no phone number is bound.
+    def requestPhoneIdentityCode(self, user: Account) -> str: ...
+
+    # RQ5/RQ6: the shared identity-proof gate (security questions, falling back to phone). Raises
+    # UnauthorizedError on a wrong answer/code, ValidationError when neither option is available.
+    def verifyIdentity(self, user: Account, securityAnswers: Optional[dict] = None,
+                       phoneCode: Optional[str] = None) -> None: ...
+
+    def placeAccountOnHold(self, user: Account) -> None: ...
+
+    def liftAccountHold(self, user: Account) -> None: ...
+
+    # RQ3: looks up the account by username or email and emails it a reset code (via Optional[tuple] rather
+    # than raising, so AuthService can stay silent about whether the identifier matched an account). Returns
+    # None if it didn't.
+    def requestPasswordReset(self, identifier: str) -> Optional[Tuple[Account, str]]: ...
+
+    # RQ3: verifies the code and sets newPassword -- no current password needed, since this is specifically
+    # the "I forgot my password" flow. Returns the username, so the caller can log every session out (RQ3:
+    # a successful reset logs out everyone on the account). Raises ValidationError on a wrong/expired code,
+    # or when identifier does not match an account (the same message either way -- RQ3 does not say accounts
+    # must be enumerable, so this stays as silent about it as login already is).
+    def resetPassword(self, identifier: str, code: str, newPassword: str) -> str: ...
+
 
 class EmailSender(Protocol):
     '''Sends a single plain-text email. Implemented by ConsoleEmailSender (dev: prints instead of sending) and
     SmtpEmailSender (real SMTP).'''
 
     def send(self, to: str, subject: str, body: str) -> None: ...
+
+
+class SmsSender(Protocol):
+    '''Sends a single text message (RQ6 phone verification/identity codes). Implemented by ConsoleSmsSender
+    (dev: prints instead of sending) -- a real provider (e.g. Twilio) is a drop-in replacement, mirroring
+    EmailSender/SmtpEmailSender.'''
+
+    def send(self, to: str, body: str) -> None: ...
 
 
 class FolderRepository(Protocol):
@@ -104,6 +158,9 @@ class SessionStore(Protocol):
 
     def delete(self, token: Optional[str]) -> None: ...
 
+    # RQ3: a password reset logs out every session for this account, not just the one making the request.
+    def deleteAllForUser(self, username: str) -> None: ...
+
 
 class AttemptLimiter(Protocol):
     def blocked(self, key: str) -> bool: ...
@@ -118,6 +175,11 @@ class SymmetricKeyVault(Protocol):
     structurally by Security's EncryptionManager -- Security.application.KeyRecord.KeyRecord satisfies the
     `Any` return types here, but this context never imports that class directly, only through this port).'''
 
+    def hasKey(self, username: str) -> bool: ...
+
+    # Raises CommonErrors.Errors.ConflictError if the user already has a key.
+    def createKey(self, username: str, passphrase: str) -> Any: ...
+
     # Returns (keyVersion, ciphertext); keyVersion must be stored alongside the ciphertext.
     def encryptContent(self, username: str, symmetricKey: str, plaintext: bytes) -> Tuple[int, bytes]: ...
 
@@ -128,6 +190,11 @@ class SymmetricKeyVault(Protocol):
 
     # RQ4: must be requested and confirmed before any of the 3 reset cases below.
     def requestResetConfirmation(self, username: str) -> str: ...
+
+    # Confirms a pending RQ4 code without performing any key operation -- used to gate lifting an account
+    # hold (RQ5) and resetting security questions (RQ9), which need this same "bound email" proof but are
+    # not themselves key operations. Raises ValidationError on a wrong/expired code.
+    def confirmReset(self, username: str, code: str) -> Any: ...
 
     def changePassphrase(self, username: str, confirmationCode: str, oldPassphrase: str, newPassphrase: str) -> Any: ...
 

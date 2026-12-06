@@ -1,4 +1,5 @@
 import re
+from datetime import datetime, timezone
 
 import pytest
 
@@ -32,13 +33,14 @@ def clock():
 
 @pytest.fixture
 def auth(clock):
+    # UserManager's clock shares the same ticking seconds as the float-based Clock used for sessions/login
+    # limiting, so advancing clock.now in a test moves RQ7's resend cooldown/lockout forward too.
     return AuthService(
-        UserManager(FakeUsers(), FakeHasher()),
+        UserManager(FakeUsers(), FakeHasher(), clock=lambda: datetime.fromtimestamp(clock.now, tz=timezone.utc)),
         InMemorySessionStore(3600, clock),
         SlidingWindowLimiter(5, 60, clock=clock),
         SlidingWindowLimiter(2, 60, clock=clock),
         emailSender=FakeEmailSender(),
-        resendLimiter=SlidingWindowLimiter(3, 60, clock=clock),
     )
 
 
@@ -59,9 +61,10 @@ def test_wrong_verification_code_is_rejected_and_does_not_sign_in(auth):
     assert auth.username(token) == "alice"
 
 
-def test_resend_sends_a_fresh_code_to_the_same_email(auth):
+def test_resend_sends_a_fresh_code_to_the_same_email(auth, clock):
     auth.register("alice", "alice@example.com", STRONG)
     firstCode = _codeSentTo(auth.emailSender, "alice@example.com")
+    clock.now += 61  # RQ7: 60s must pass between codes
     auth.resendVerificationCode("alice")
     secondCode = _codeSentTo(auth.emailSender, "alice@example.com")
     assert len(auth.emailSender.sent) == 2
@@ -71,29 +74,39 @@ def test_resend_sends_a_fresh_code_to_the_same_email(auth):
     assert auth.username(token) == "alice"
 
 
-def test_resend_is_throttled(auth):
+def test_resend_within_60s_is_rejected(auth):
     auth.register("alice", "alice@example.com", STRONG)
-    for _ in range(3):
+    with pytest.raises(TooManyRequestsError, match=r"wait \d+s"):
         auth.resendVerificationCode("alice")
-    with pytest.raises(TooManyRequestsError):
+
+
+def test_resend_is_locked_out_after_10_codes_in_24h(auth, clock):
+    auth.register("alice", "alice@example.com", STRONG)  # code #1
+    for _ in range(9):  # codes #2-#10
+        clock.now += 61
         auth.resendVerificationCode("alice")
+    clock.now += 61
+    with pytest.raises(TooManyRequestsError, match="24 hours"):
+        auth.resendVerificationCode("alice")
+    clock.now += 24 * 60 * 60  # the lockout lifts a full day after the first code in this burst
+    auth.resendVerificationCode("alice")  # no longer raises
 
 
 def test_login_with_username_or_email(auth):
-    auth.register("alice", "alice@example.com", STRONG)
+    registerAndVerify(auth, "alice", "alice@example.com", STRONG)
     assert auth.username(auth.login("alice", STRONG)) == "alice"
     assert auth.username(auth.login("alice@example.com", STRONG)) == "alice"
 
 
 def test_wrong_password_is_unauthorized_and_unknown_user_looks_the_same(auth):
-    auth.register("alice", "alice@example.com", STRONG)
+    registerAndVerify(auth, "alice", "alice@example.com", STRONG)
     for who in ("alice", "nobody"):
         with pytest.raises(UnauthorizedError, match="Incorrect username or password"):
             auth.login(who, "wrong")
 
 
 def test_login_is_throttled_after_five_failures_and_recovers(auth, clock):
-    auth.register("alice", "alice@example.com", STRONG)
+    registerAndVerify(auth, "alice", "alice@example.com", STRONG)
     for _ in range(5):
         with pytest.raises(UnauthorizedError):
             auth.login("alice", "wrong")
@@ -104,7 +117,7 @@ def test_login_is_throttled_after_five_failures_and_recovers(auth, clock):
 
 
 def test_a_successful_login_resets_the_failures(auth):
-    auth.register("alice", "alice@example.com", STRONG)
+    registerAndVerify(auth, "alice", "alice@example.com", STRONG)
     for _ in range(4):
         with pytest.raises(UnauthorizedError):
             auth.login("alice", "wrong")
@@ -164,3 +177,44 @@ def test_a_failed_login_does_not_run_the_hook(clock):
     with pytest.raises(UnauthorizedError):
         svc.login("nobody", "x")
     assert seen == []
+
+
+NEW_STRONG = "N3w#Strong1"
+
+
+def test_password_reset_changes_the_password_and_logs_out_every_session(auth, clock):
+    registerAndVerify(auth, "alice", "alice@example.com", STRONG)
+    stillSignedIn = auth.login("alice", STRONG)
+
+    clock.now += 61  # past the RQ7 cooldown shared with the registration code just issued
+    auth.requestPasswordReset("alice@example.com")  # identifier can be the email, not just the username
+    code = _codeSentTo(auth.emailSender, "alice@example.com")
+    auth.resetPassword("alice", code, NEW_STRONG)
+
+    assert auth.username(stillSignedIn) is None  # RQ3: every session is logged out, not just a new one
+    with pytest.raises(UnauthorizedError):
+        auth.login("alice", STRONG)  # the old password no longer works
+    assert auth.username(auth.login("alice", NEW_STRONG)) == "alice"
+
+
+def test_password_reset_with_wrong_code_does_not_change_the_password(auth, clock):
+    registerAndVerify(auth, "alice", "alice@example.com", STRONG)
+    clock.now += 61
+    auth.requestPasswordReset("alice")
+    code = _codeSentTo(auth.emailSender, "alice@example.com")
+    wrong = "000000" if code != "000000" else "111111"
+    with pytest.raises(Exception, match="Wrong verification code"):
+        auth.resetPassword("alice", wrong, NEW_STRONG)
+    with pytest.raises(UnauthorizedError):
+        auth.login("alice", NEW_STRONG)
+    assert auth.username(auth.login("alice", STRONG)) == "alice"
+
+
+def test_password_reset_request_for_an_unknown_account_sends_nothing_and_does_not_raise(auth):
+    auth.requestPasswordReset("nobody@example.com")  # no exception, and nothing to assert was sent
+    assert auth.emailSender.sent == []
+
+
+def test_password_reset_confirm_for_an_unknown_account_fails_like_a_wrong_code(auth):
+    with pytest.raises(Exception, match="Wrong verification code"):
+        auth.resetPassword("nobody", "123456", NEW_STRONG)

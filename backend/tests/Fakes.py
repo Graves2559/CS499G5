@@ -5,6 +5,7 @@ Small in-memory implementations of the ports, so the use cases can be tested wit
 Google.
 '''
 import itertools
+from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
 from CommonErrors.Errors import ConflictError, NotFoundError
@@ -24,6 +25,9 @@ class FakeHasher:
         self.verifyCalls += 1
         return digest == b"hash:" + password.encode()
 
+    def digestWithSalt(self, value: str, salt: bytes) -> bytes:
+        return b"hash:" + value.encode()
+
 
 class FakeEmailSender:
     '''Records every send() instead of actually emailing anything. sent[-1].body holds the latest message, so
@@ -39,6 +43,7 @@ class FakeEmailSender:
 class FakeUsers:
     def __init__(self):
         self.users: Dict[str, User] = {}
+        self.pending: Dict[str, User] = {}
 
     def get(self, username):
         return self.users.get(username)
@@ -55,13 +60,42 @@ class FakeUsers:
             raise ConflictError("That username or email is already in use.")
         self.users[user.getUsername()] = user
 
-    def update(self, username, email=None, encryptChoice=None):
+    def update(self, username, email=None, encryptChoice=None, onHold=None):
         pass
 
     def syncPendingVerification(self, user):
         pass  # the User object already holds the pending state in memory; no separate persistence layer here
 
-    def replaceSecurityQuestions(self, username, questions):
+    def syncPhoneVerification(self, user):
+        pass  # same reasoning as syncPendingVerification
+
+    def updateSecurityQuestionAttempts(self, username, attempts):
+        pass  # the User object already holds the counter in memory
+
+    def addPendingRegistration(self, user):
+        self.pending[user.getUsername()] = user  # overwrites any existing pending registration for this username
+
+    def getPendingRegistration(self, username):
+        return self.pending.get(username)
+
+    def findPendingUsername(self, identifier):
+        now = datetime.now(timezone.utc)
+        key = identifier.lower()
+        for user in self.pending.values():
+            pending = user.getPendingVerification()
+            if pending is None or pending[2] is None or pending[2] <= now:
+                continue  # expired: free to claim again
+            if (user.getEmail().lower() if "@" in key else user.getUsername().lower()) == key:
+                return user.getUsername()
+        return None
+
+    def syncPendingRegistration(self, user):
+        pass  # same in-memory object, same reasoning as syncPendingVerification
+
+    def deletePendingRegistration(self, username):
+        self.pending.pop(username, None)
+
+    def replaceSecurityQuestions(self, username, questions, verifier):
         pass  # the User object already holds the hashes in memory; no separate persistence layer here
 
     def updatePassword(self, user):
