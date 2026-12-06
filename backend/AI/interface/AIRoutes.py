@@ -1,4 +1,7 @@
-from fastapi import APIRouter, Depends, File as UploadFileDependency, Form, UploadFile
+import io
+
+from fastapi import APIRouter, Depends, File as UploadFileDependency, Form, Response, UploadFile
+from pydantic import BaseModel
 
 from CommonErrors.Errors import ExternalServiceError, ValidationError
 from AI.application.AIWorkflowService import AIOperation, AIWorkflowService
@@ -74,6 +77,28 @@ def buildAIRouter(
             ocr_model_id=ocr_model_id,
             llm_model_id=llm_model_id,
         )
+
+    class SpeechRequest(BaseModel):
+        text: str
+
+    @router.post("/speech")
+    def speak(request: SpeechRequest, username: str = Depends(current_user)) -> Response:
+        from gtts import gTTS
+        from FolderStructure_User.StorageNode import File
+
+        text_file = File()
+        text_file.setData(request.text)
+        text = text_file.getData()
+        if not text.strip():
+            raise ValidationError("There is no text to read aloud.")
+
+        buffer = io.BytesIO()
+        try:
+            gTTS(text=text, lang="en").write_to_fp(buffer)
+        except Exception as error:
+            raise ExternalServiceError("Text to speech failed (gTTS needs internet).") from error
+        return Response(content=buffer.getvalue(), media_type="audio/mpeg")
+
 
     @router.post("/process", response_model=AIResultResponse)
     def process(
