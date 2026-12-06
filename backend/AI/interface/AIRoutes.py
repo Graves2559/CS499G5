@@ -1,8 +1,4 @@
-import io
-
-from fastapi import APIRouter, Depends, File as UploadFileDependency, Form, Response, UploadFile
-from pydantic import BaseModel
-
+from fastapi import APIRouter, Depends, File as UploadFileDependency, Form, UploadFile
 from CommonErrors.Errors import ExternalServiceError, ValidationError
 from AI.application.AIWorkflowService import AIOperation, AIWorkflowService
 from AI.application.ModelCatalogService import ModelCatalogService
@@ -147,7 +143,6 @@ def buildAIRouter(
                 if llm_model_id is None:
                     raise ValidationError("llm_model_id is required for BOTH.")
                 catalog.require_model(llm_model_id, "summarizer")
-
             output_file = workflow.execute(
                 operation,
                 input_file,
@@ -190,10 +185,6 @@ def buildAIRouter(
                         raise ValidationError("This PDF contains scanned pages; run OCR before summarizing.")
                     if ocr_model_id is None:
                         raise ValidationError("ocr_model_id is required to read scanned PDF pages.")
-                    if ocr_model_id != "rapidocr-standard":
-                        raise ValidationError(
-                            "Scanned PDF pages require RapidOCR; CRNN and TrOCR recognize cropped text lines."
-                        )
                     catalog.require_model(ocr_model_id, "ocr")
                     if operation is AIOperation.BOTH and not used_ocr:
                         if llm_model_id is None:
