@@ -61,7 +61,6 @@ If that connectivity check fails, set the Windows Ollama `OLLAMA_HOST` environme
 
 Stop with `docker compose down` (keeps the data) or `docker compose down -v` (also deletes the Postgres, Mongo and pgAdmin data).
 
-
 # Architecture
 
 The backend follows clean architecture: source code dependencies only point inward.

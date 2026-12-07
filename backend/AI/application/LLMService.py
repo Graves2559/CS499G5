@@ -17,6 +17,11 @@ class LLMService:
         result = self.summarizer.summarize_text(text, model_id)
         return self._output_file(output_entry_id, result.text)
 
+    def process_custom_prompt(self, text: str, output_entry_id: str, model_id: str, prompt: str) -> File:
+        """Run the LLM stage on text produced by a preceding OCR stage, using a user-supplied prompt."""
+        result = self.summarizer.custom_prompt(text, model_id, prompt)
+        return self._output_file(output_entry_id, result.text)
+    
     @staticmethod
     def _output_file(entry_id: str, data: str) -> File:
         output_file = File()
