@@ -2,6 +2,11 @@ $ErrorActionPreference = "Stop"
 
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
+    & docker compose stop ollama
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not stop the containerized Ollama service."
+    }
+
     try {
         $nativeOllama = Invoke-RestMethod -Uri "http://localhost:11434/api/tags" -TimeoutSec 3
     }
@@ -17,11 +22,6 @@ try {
     & docker compose up -d postgres mongo
     if ($LASTEXITCODE -ne 0) {
         throw "Could not start the Postgres and MongoDB services."
-    }
-
-    & docker compose stop ollama
-    if ($LASTEXITCODE -ne 0) {
-        throw "Could not stop the containerized Ollama service."
     }
 
     $previousOllamaHost = $env:WI29_OLLAMA_HOST

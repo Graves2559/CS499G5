@@ -68,6 +68,12 @@ The backend follows clean architecture: source code dependencies only point inwa
 
 ```
 backend/
+  AI/              OCR and LLM
+    application/
+    domain/
+    infrastructure/  OCR and LLM Engines, API calls for RapidOCR and TrOCR, model for CRNN
+    interface/        
+    training/
   CommonErrors/    shared kernel: the errors every layer can raise (no HTTP knowledge)
   UserLogin/       accounts
     domain/          User entity, account rules (valid username/email, password strength)
