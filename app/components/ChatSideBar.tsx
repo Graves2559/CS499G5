@@ -1,6 +1,6 @@
 import { MessageSquare, Plus, X } from "lucide-react";
 import type { Chat } from "../domain/chats";
-import "./ChatSidebar.css";
+import "./ChatSideBar.css";
 
 type ChatSidebarProps = {
   chats: Chat[];
