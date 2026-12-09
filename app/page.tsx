@@ -254,6 +254,8 @@ export default function Home() {
       onChange={setPreferences}
       files={files}
       security={security}
+      volume={processingOptions.volume}
+      onVolumeChange={volume => setProcessingOptions(current => ({ ...current, volume }))}
     />
     <AuthModal
       dialogRef={dialog}
