@@ -108,7 +108,7 @@
 .summary-layout .summary-text { height: 100%; min-width: 0; }
 .definition-side { width: 150px; max-width: 40%; flex-shrink: 0; border-left: 1px solid #403247; padding: 12px; overflow: auto; }
 .definition-side h3 { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 0 0 20px; }
-.definition-side .muted-copy { font-size: 13px; }
+.definition-side .muted-copy { font-size: 13px; white-space: pre-line; }
 .selected-word { font-size: 16px; color: #dfb3f1; overflow-wrap: anywhere; }
 
 /* Browser-local files */

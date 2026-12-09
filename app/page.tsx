@@ -237,6 +237,7 @@ export default function Home() {
           onVolumeChange={volume => setProcessingOptions(current => ({ ...current, volume }))}
           onSpeak={() => { void toggleSpeech(); }}
           speaking={speaking}
+          onDefine= {word => api.define(word)}
         />
       </main>
     </div>

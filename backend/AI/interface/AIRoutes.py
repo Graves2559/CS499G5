@@ -5,7 +5,7 @@ from CommonErrors.Errors import ExternalServiceError, ValidationError
 from AI.application.AIWorkflowService import AIOperation, AIWorkflowService
 from AI.application.ModelCatalogService import ModelCatalogService
 from AI.domain.Models import ModelInfo
-from AI.interface.Schema import AIResultResponse, ModelResponse
+from AI.interface.Schema import AIResultResponse, DefineRequest, DefineResponse, ModelResponse
 from WI29_Server.application.AuthService import AuthService
 from WI29_Server.application.FileService import FileService
 from WI29_Server.domain.Files import detectContentType
@@ -96,6 +96,25 @@ def buildAIRouter(
         except Exception as error:
             raise ExternalServiceError("Text to speech failed (gTTS needs internet).") from error
         return Response(content=buffer.getvalue(), media_type="audio/mpeg")
+    
+    @router.post("/define", response_model=DefineResponse)
+    def define(request: DefineRequest, _username: str = Depends(current_user)) -> DefineResponse:
+        word = request.word.strip()
+        if not word or len(word.split()) != 1:
+            raise ValidationError("Enter one word to define.")
+        model_id = "llama3.1:8b"
+        catalog.require_model(model_id, "summarizer")
+        output_file = workflow.execute_text(
+            AIOperation.LLM,
+            word,
+            "definition",
+            model_id,
+            f"Define the word '{word}' in a concise manner. Format as such: (Word)(Part of Speech): (Definition). If there are multiple definitions, list them all. Add a new line after the word, and a new line after each definiton or when moving to a new part of speech.",
+        )
+        definition = output_file.getData()
+        if not isinstance(definition, str):
+            raise TypeError("Definition output must be text.")
+        return DefineResponse(definition=definition)
 
 
     @router.post("/process", response_model=AIResultResponse)
