@@ -1,5 +1,5 @@
-export type InputType = "File" | "Texts";
-export type OutputType = "Text" | "Summary" | "PDF";
+export type InputType = "Image" | "Texts" | "PDF";
+export type OutputType = "Text" | "Summary" | "Image" | "PDF";
 
 export type AIModel = {
   id: string;

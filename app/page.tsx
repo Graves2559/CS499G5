@@ -1,23 +1,23 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Settings } from "lucide-react";
-import type { AIModel, ChatData, InputType, OutputType, Preferences, ProcessingOptions } from "./types";
+import type { AIModel, InputType, OutputType, Preferences, ProcessingOptions } from "./types";
 import { uploadProblem } from "./domain/uploads";
+import { titleFor, type ChatSession } from "./domain/chats";
 import { useFileUrl } from "./hooks/useFileUrl";
 import { useAuth } from "./application/useAuth";
 import { useFiles } from "./application/useFiles";
 import { useSecurity } from "./application/useSecurity";
 import { useChats } from "./application/useChats";
 import { api } from "./infrastructure/api";
-import { guestChats } from "./infrastructure/guestChats";
 import { createOutputPdf } from "./createOutputPdf";
 import InputPanel from "./components/InputPanel";
 import OutputPanel from "./components/OutputPanel";
 import AuthModal from "./components/AuthModal";
-import ChatSidebar from "./components/ChatSidebar";
+import ChatSideBar from "./components/ChatSideBar";
 import SettingsModal from "./components/SettingsModal";
 
 export default function Home() {
-  const [input, setInput] = useState<InputType>("File");
+  const [input, setInput] = useState<InputType>("Image");
   const [outputType, setOutputType] = useState<OutputType>("Text");
   const [text, setText] = useState("");
   const [ocrText, setOcrText] = useState("");
@@ -30,10 +30,33 @@ export default function Home() {
     pdf: false,
     prompt: "",
   });
-  const [inputFile, setInputFile] = useState<File | null>(null);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const [speaking, setSpeaking] = useState(false);
+
+  async function toggleSpeech() {
+    if (speaking) { audio.current?.pause(); setSpeaking(false); return; }
+    const spoken = outputType === "Summary" ? summary : ocrText;
+    if (!spoken.trim()) return;
+    setSpeaking(true);
+    try {
+      const player = new Audio(URL.createObjectURL(await api.speak(spoken)));
+      player.volume = processingOptions.volume / 100;
+      player.onended = () => setSpeaking(false);
+      audio.current = player;
+      await player.play();
+    } catch (failure) {
+      setSpeaking(false);
+      setError(failure instanceof Error ? failure.message : "Could not read this aloud.");
+    }
+  }
+
+  // Lets the slider change the volume while audio is playing
+  useEffect(() => { if (audio.current) audio.current.volume = processingOptions.volume / 100; }, [processingOptions.volume]);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [outputImage, setOutputImage] = useState<File | null>(null);
   const [outputPdf, setOutputPdf] = useState<File | null>(null);
-  const isPdf = !!inputFile && (inputFile.type === "application/pdf" || (inputFile.type === "" && /\.pdf$/i.test(inputFile.name)));
-  const imageUrl = useFileUrl(isPdf ? null : inputFile);
+  const imageUrl = useFileUrl(imageFile);
   const [error, setError] = useState("");
   const [word, setWord] = useState("");
   const [status, setStatus] = useState("");
@@ -48,10 +71,23 @@ export default function Home() {
   const auth = useAuth(api);
   const files = useFiles(api, !!auth.user, setError);
   const security = useSecurity(api, !!auth.user);
-  // Signed in, chats are kept on the server; signed out, in this browser. Either way they survive a refresh.
-  const chats = useChats(auth.user ? api : guestChats, setError);
-  // The open chat's title and the input file's saved copy, remembered so later saves update the same chat.
-  const chatMeta = useRef<{ title: string; fileName?: string; fileEntryId?: string }>({ title: "" });
+  // The "Recent" chats for this tab; not yet persisted (see useChats.ts), so they reset on refresh/sign-out.
+  const chats = useChats();
+
+  const snapshot = (): ChatSession => ({ input, outputType, text, ocrText, summary, processingOptions, imageFile, pdfFile, outputImage, outputPdf, status });
+
+  function showSession(session: ChatSession | null) {
+    if (!session) return;
+    setInput(session.input); setOutputType(session.outputType); setText(session.text); setOcrText(session.ocrText); setSummary(session.summary);
+    setProcessingOptions(current => ({ ...session.processingOptions, volume: current.volume }));
+    setImageFile(session.imageFile); setPdfFile(session.pdfFile); setOutputImage(session.outputImage); setOutputPdf(session.outputPdf);
+    setStatus(session.status); setError(""); setWord("");
+  }
+
+  function saveChat(changes: Partial<ChatSession>) {
+    const after: ChatSession = { ...snapshot(), ...changes };
+    chats.commit(after, titleFor(after));
+  }
 
   useEffect(() => {
     api.listModels().then(availableModels => {
@@ -68,50 +104,20 @@ export default function Home() {
   async function signOut() {
     await auth.signOut();
     // Clear what the previous user had on screen
-    setText(""); setOcrText(""); setSummary(""); setInputFile(null); setOutputPdf(null);
+    setText(""); setOcrText(""); setSummary(""); setImageFile(null); setPdfFile(null); setOutputImage(null); setOutputPdf(null);
     setStatus(""); setError("");
-    chatMeta.current = { title: "" };
+    showSession(chats.reset());
   }
 
-  function newChat() {
-    if (processing) return;
-    chats.startNew();
-    chatMeta.current = { title: "" };
-    setInput("File"); setText(""); setOcrText(""); setSummary(""); setInputFile(null); setOutputPdf(null);
-    setOutputType("Text"); setStatus(""); setError(""); setWord("");
-  }
-
-  async function openChat(id: string) {
-    if (processing) return;
-    const chat = await chats.open(id);
-    if (!chat) return;
-    const { data } = chat;
-    chatMeta.current = { title: chat.title, fileName: data.fileName, fileEntryId: data.fileEntryId };
-    setInput(data.input); setText(data.text); setOcrText(data.ocrText); setSummary(data.summary);
-    setOutputType(data.outputType); setOutputPdf(null); setInputFile(null); setError(""); setStatus(""); setWord("");
-    // The uploaded file is only brought back when its saved copy can still be read (signed in, not locked).
-    const saved = data.fileEntryId ? files.entries.find(entry => entry.id === data.fileEntryId) : undefined;
-    if (data.input === "File" && saved) {
-      try {
-        const content = await files.contentOf(saved);
-        setInputFile(new File([content], data.fileName ?? saved.name, { type: saved.mimeType || content.type }));
-      } catch { setStatus("This chat's original file could not be loaded. Its text is shown below."); }
-    }
-  }
-
-  const activeFile = input === "File" ? inputFile : null;
-  const previewOriginalPdf = outputType === "PDF" && !processingOptions.pdf && isPdf && (!outputPdf || outputPdf === activeFile);
+  const activeFile = input === "PDF" ? pdfFile : imageFile;
   const canRun = (input === "Texts" ? !!text.trim() : !!activeFile) && !processing;
 
   function chooseFile(candidate?: File) {
     if (!candidate) return;
-    const candidateIsPdf = candidate.type === "application/pdf" || (candidate.type === "" && /\.pdf$/i.test(candidate.name));
-    const problem = uploadProblem(candidateIsPdf ? "PDF" : "Image", candidate);
+    const problem = uploadProblem(input === "PDF" ? "PDF" : "Image", candidate);
     if (problem) { setError(problem); return; }
-    setInputFile(candidate);
-    setOutputPdf(null);
-    chats.startNew();
-    chatMeta.current = { title: "", fileName: candidate.name, fileEntryId: files.storeFile("input", candidate) };
+    if (input === "PDF") setPdfFile(candidate); else setImageFile(candidate);
+    files.storeFile("input", candidate);
     setOcrText("");
     setSummary("");
     setOutputType("Text");
@@ -120,7 +126,6 @@ export default function Home() {
 
   async function summarize(content: Blob, filename: string, operation: "llm" | "ocr" | "both", busyMessage: string) {
     setProcessing(true); setStatus(busyMessage); setError("");
-    if (processingOptions.pdf || operation !== "ocr") setOutputPdf(null);
     try {
       const outputName = operation === "ocr" ? "ocr.txt" : "summary.txt";
       const result = await api.process({
@@ -140,12 +145,13 @@ export default function Home() {
         setSummary("");
         setOutputType("Text");
         setStatus("OCR complete. Click Summarize below the recognized text when ready.");
+        saveChat({ ocrText: result.data, summary: "", outputType: "Text", outputImage: input === "Image" ? imageFile : outputImage, outputPdf: input === "PDF" ? pdfFile : outputPdf });
       } else {
         setSummary(result.data);
         setOutputType("Summary");
         setStatus("Summary ready.");
+        saveChat({ summary: result.data, outputType: "Summary" });
       }
-      saveChat(operation, result.data);
       if (processingOptions.pdf) {
         setStatus("Creating PDF...");
         try {
@@ -153,6 +159,7 @@ export default function Home() {
           setOutputPdf(pdf);
           files.storeFile("output", pdf);
           setOutputType("PDF");
+          saveChat({ outputPdf: pdf, outputType: "PDF" });
           setStatus(operation === "ocr"
             ? "OCR PDF ready. Select Text to review or summarize it."
             : "Summary PDF ready.");
@@ -169,45 +176,41 @@ export default function Home() {
     }
   }
 
-  function saveChat(operation: "llm" | "ocr" | "both", resultText: string) {
-    const fromText = input === "Texts";
-    const data: ChatData = {
-      input,
-      text: fromText ? text : "",
-      ocrText: operation === "ocr" ? resultText : fromText ? text : ocrText,
-      summary: operation === "ocr" ? "" : resultText,
-      outputType: operation === "ocr" ? "Text" : "Summary",
-      fileName: fromText ? undefined : chatMeta.current.fileName,
-      fileEntryId: fromText ? undefined : chatMeta.current.fileEntryId,
-    };
-    if (!chatMeta.current.title) chatMeta.current.title = (fromText ? text.trim() : inputFile?.name ?? "").slice(0, 60);
-    void chats.save(chatMeta.current.title, data);
-  }
-
   async function run() {
     setWord("");
     setError("");
     setStatus("");
     if (input === "Texts") {
       files.storeText("input", text);
-      setOcrText(text);
       if (!selectedModel) { setError("No summarizer model is available."); return; }
       await summarize(new Blob([text], { type: "text/plain" }), "input.txt", "llm", "Summarizing...");
       return;
     }
 
     if (!activeFile) return;
-    if (previewOriginalPdf) {
+    if ((outputType === "Image" && input !== "Image") || (outputType === "PDF" && input !== "PDF")) {
+      setError("Choose the matching output type, or select Text to run OCR.");
+      return;
+    }
+    if (outputType === "Image" && input === "Image") {
+      files.storeFile("output", activeFile);
+      setOutputImage(activeFile);
+      setStatus("Image ready.");
+      saveChat({ outputImage: activeFile });
+      return;
+    }
+    if (outputType === "PDF" && input === "PDF") {
       files.storeFile("output", activeFile);
       setOutputPdf(activeFile);
       setStatus("PDF ready.");
+      saveChat({ outputPdf: activeFile });
       return;
     }
     if (!selectedOcrModel) { setError("No OCR model is available."); return; }
 
-    // Keep uploaded PDFs available while showing the recognized text.
+    // Keep the original file viewable while showing OCR text in the Text output option.
     files.storeFile("output", activeFile);
-    setOutputPdf(isPdf ? activeFile : null);
+    if (input === "Image") setOutputImage(activeFile); else setOutputPdf(activeFile);
     await summarize(activeFile, activeFile.name, "ocr", "Extracting text...");
   }
 
@@ -231,7 +234,10 @@ export default function Home() {
         : <button className="pill login" onClick={() => { setAuthMode("signin"); setAuthNotice(""); setWord(""); dialog.current?.showModal(); }}>Login</button>}
     </header>
     <div className="workspace">
-      <ChatSidebar chats={chats} onNew={newChat} onOpen={id => { void openChat(id); }} />
+      <ChatSideBar chats={chats.chats} activeId={chats.activeId}
+        onNew={() => showSession(chats.create(snapshot()))}
+        onSelect={id => showSession(chats.select(id, snapshot()))}
+        onDelete={id => showSession(chats.remove(id, snapshot()))} />
       <main className="panels">
         <InputPanel
           input={input}
@@ -241,7 +247,10 @@ export default function Home() {
           error={error}
           status={status}
           canRun={canRun}
-          runLabel={input === "Texts" ? "Summarize" : previewOriginalPdf ? "Show PDF" : "Run OCR"}
+          runLabel={input === "Texts" ? "Summarize" :
+            (outputType === "Image" && input === "Image") || (outputType === "PDF" && input === "PDF")
+              ? `Show ${outputType}`
+              : "Run OCR"}
           models={models}
           selectedModel={selectedModel}
           selectedOcrModel={selectedOcrModel}
@@ -249,11 +258,11 @@ export default function Home() {
           onSelectOcrModel={setSelectedOcrModel}
           processingOptions={processingOptions}
           onProcessingOptionsChange={setProcessingOptions}
-          onTypeChange={type => { chats.startNew(); chatMeta.current = { title: "" }; setInput(type); setOcrText(""); setSummary(""); setOutputPdf(null); setOutputType(type === "Texts" ? "Summary" : "Text"); setError(""); setStatus(""); }}
+          onTypeChange={type => { setInput(type); setOcrText(""); setSummary(""); setOutputType(type === "Texts" ? "Summary" : "Text"); setError(""); setStatus(""); }}
           onTextChange={setText}
           onFileChange={chooseFile}
-          onRemoveFile={() => { chats.startNew(); chatMeta.current = { title: "" }; setInputFile(null); setOcrText(""); setSummary(""); setOutputPdf(null); setOutputType("Text"); setError(""); setStatus(""); }}
-          onImageError={() => { setError("This image could not be opened. Please choose another image."); setInputFile(null); setOcrText(""); setSummary(""); setOutputPdf(null); setOutputType("Text"); }}
+          onRemoveFile={() => { input === "PDF" ? setPdfFile(null) : setImageFile(null); setOcrText(""); setSummary(""); setOutputType("Text"); setError(""); setStatus(""); }}
+          onImageError={() => { setError("This image could not be opened. Please choose another image."); setImageFile(null); setOcrText(""); setSummary(""); setOutputType("Text"); }}
           onRun={run}
         />
         <OutputPanel
@@ -264,9 +273,14 @@ export default function Home() {
           canSummarize={!!ocrText.trim() && !!selectedModel}
           processing={processing}
           onSummarize={() => { void summarizeOcrText(); }}
+          outputImage={outputImage}
           outputPdf={outputPdf}
           word={word}
           setWord={setWord}
+          volume={processingOptions.volume}
+          onVolumeChange={volume => setProcessingOptions(current => ({ ...current, volume }))}
+          onSpeak={() => { void toggleSpeech(); }}
+          speaking={speaking}
         />
       </main>
     </div>
@@ -277,8 +291,6 @@ export default function Home() {
       onChange={setPreferences}
       files={files}
       security={security}
-      volume={processingOptions.volume}
-      onVolumeChange={volume => setProcessingOptions(current => ({ ...current, volume }))}
     />
     <AuthModal
       dialogRef={dialog}

@@ -1,8 +1,8 @@
 // Infrastructure: the only code that talks to the server (fetch, URLs, status codes). It implements the gateway
 // ports of the application layer, so nothing else needs to know how the server is reached.
-import type { AIModel, Chat, ChatSummary, FileEntry } from "../types";
+import type { AIModel, FileEntry } from "../types";
 import type {
-  AIGateway, AIProcessRequest, AIProcessResult, AuthGateway, ChatsGateway, FilesGateway, IdentityOptions,
+  AIGateway, AIProcessRequest, AIProcessResult, AuthGateway, FilesGateway, IdentityOptions,
   SecurityGateway, SecurityQuestions,
 } from "../application/ports";
 
@@ -26,7 +26,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
 
 const json = (body: unknown): RequestInit => ({ headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-export const api: AuthGateway & FilesGateway & AIGateway & SecurityGateway & ChatsGateway = {
+export const api: AuthGateway & FilesGateway & AIGateway & SecurityGateway & { speak(text: string): Promise<Blob> } = {
   async me() { return (await (await request("/api/me")).json()).username ?? null; },
   async login(username, password) {
     return (await (await request("/api/login", { method: "POST", ...json({ username, password }) })).json()).username;
@@ -55,6 +55,9 @@ export const api: AuthGateway & FilesGateway & AIGateway & SecurityGateway & Cha
     await request(`/api/files/${encodeURIComponent(id)}`, { method: "PUT", body: form });
   },
   async deleteFile(id) { await request(`/api/files/${encodeURIComponent(id)}`, { method: "DELETE" }); },
+  async speak(text) {
+    return (await request("/api/ai/speech", { method: "POST", ...json({ text }) })).blob();
+  },
   async fileContent(id, symmetricKey) {
     const headers: Record<string, string> = symmetricKey ? { "X-Symmetric-Key": symmetricKey } : {};
     return (await request(`/api/files/${encodeURIComponent(id)}/content`, { headers })).blob();
@@ -129,10 +132,4 @@ export const api: AuthGateway & FilesGateway & AIGateway & SecurityGateway & Cha
     const result = await (await request("/api/ai/process", { method: "POST", body: form })).json();
     return { entryId: result.entry_id, name: result.name, data: result.data };
   },
-  async listChats(): Promise<ChatSummary[]> { return (await request("/api/chats")).json(); },
-  async getChat(id): Promise<Chat> { return (await request(`/api/chats/${encodeURIComponent(id)}`)).json(); },
-  async saveChat(id, title, data): Promise<ChatSummary> {
-    return (await request(`/api/chats/${encodeURIComponent(id)}`, { method: "PUT", ...json({ title, data }) })).json();
-  },
-  async deleteChat(id) { await request(`/api/chats/${encodeURIComponent(id)}`, { method: "DELETE" }); },
 };

@@ -1,6 +1,6 @@
 // Ports: what the application layer needs from the outside world. The infrastructure layer implements them
 // (infrastructure/api.ts); the hooks here depend only on these interfaces, never on fetch or a URL.
-import type { AIModel, Chat, ChatData, ChatSummary, FileEntry } from "../types";
+import type { AIModel, FileEntry } from "../types";
 
 export interface AuthGateway {
   me(): Promise<string | null>;
@@ -61,16 +61,6 @@ export interface AIGateway {
   listModels(): Promise<AIModel[]>;
   // Runs OCR and/or LLM summarization server-side; the result is already saved as outputEntryId.
   process(request: AIProcessRequest): Promise<AIProcessResult>;
-}
-
-// The "Recent" chats. Signed in they live on the server; signed out they stay in this browser.
-export interface ChatsGateway {
-  // Newest first, without each chat's data.
-  listChats(): Promise<ChatSummary[]>;
-  getChat(id: string): Promise<Chat>;
-  // Creates the chat, or replaces an existing one with the same id.
-  saveChat(id: string, title: string, data: ChatData): Promise<ChatSummary>;
-  deleteChat(id: string): Promise<void>;
 }
 
 export type IdentityOptions = {

@@ -12,28 +12,24 @@ type SettingsModalProps = {
   onChange: Dispatch<SetStateAction<Preferences>>;
   files: Files;
   security: Security;
-  volume: number;
-  onVolumeChange: (volume: number) => void;
 };
 
-export default function SettingsModal({ dialogRef, preferences, onChange, files, security, volume, onVolumeChange }: SettingsModalProps) {
+export default function SettingsModal({ dialogRef, preferences, onChange, files, security }: SettingsModalProps) {
   return (<dialog ref={dialogRef} className="settings-dialog" aria-labelledby="settings-title" onClick={e => {
       if (e.target !== e.currentTarget) return;
       const rect = e.currentTarget.getBoundingClientRect();
       if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) dialogRef.current?.close();
     }}>
       <header className="settings-header"><h2 id="settings-title">Settings</h2><button className="icon-button" aria-label="Close settings" onClick={() => dialogRef.current?.close()}><X size={21} /></button></header>
-      <SettingsContent preferences={preferences} onChange={onChange} files={files} security={security} volume={volume} onVolumeChange={onVolumeChange} />
+      <SettingsContent preferences={preferences} onChange={onChange} files={files} security={security} />
     </dialog>);
 }
 
-function SettingsContent({ preferences, onChange, files, security, volume, onVolumeChange }: {
+function SettingsContent({ preferences, onChange, files, security }: {
   preferences: Preferences;
   onChange: Dispatch<SetStateAction<Preferences>>;
   files: Files;
   security: Security;
-  volume: number;
-  onVolumeChange: (volume: number) => void;
 }) {
   const [section, setSection] = useState("General");
   const [billingNotice, setBillingNotice] = useState("");
@@ -47,10 +43,6 @@ function SettingsContent({ preferences, onChange, files, security, volume, onVol
       {section === "Files" && <FilesView files={files} />}
       <div hidden={section !== "General"}>
         <h3>General</h3>
-        <div className="settings-volume">
-          <label htmlFor="speech-volume">Text-to-speech volume <span>{volume}%</span></label>
-          <input id="speech-volume" className="speech-volume" type="range" min="0" max="100" step="1" value={volume} aria-valuetext={`${volume}%`} onChange={e => onVolumeChange(Number(e.target.value))} />
-        </div>
         <div className="preference-row"><div><label>Resetting symmetric key</label></div></div>
         <EncryptionControls files={files} security={security} />
         <div className="preference-row"><div><label>Security questions</label></div></div>

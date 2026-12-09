@@ -1,61 +1,70 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { Chat, ChatData, ChatSummary } from "../types";
-import type { ChatsGateway } from "./ports";
+import { useState } from "react";
+import { NEW_CHAT_TITLE, byRecent, isBlank, newChat, type Chat, type ChatSession } from "../domain/chats";
 
-// The "Recent" chats and which one is open. Signed in, the server keeps them; signed out, this browser does
-// (the page passes the matching gateway). A chat is saved after every run, so closing or refreshing the page
-// never loses it. Components call these actions and never touch the network or storage.
-export function useChats(gateway: ChatsGateway, reportError: (message: string) => void) {
-  const [chats, setChats] = useState<ChatSummary[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  // Only the newest list request may update the screen (switching account quickly returns out of order).
-  const latest = useRef(0);
+// The "Recent" chats and which one is active. Kept only in memory for this browser tab -- persisting them to
+// the server (so they survive a refresh or follow the account to another device) is a planned follow-up, not
+// done yet. Components call these actions and never touch the network or storage.
+export function useChats() {
+  const [chats, setChats] = useState<Chat[]>(() => [newChat()]);
+  const [activeId, setActiveId] = useState(() => chats[0]?.id ?? "");
 
-  useEffect(() => {
-    const request = ++latest.current;
-    setChats([]);
-    setActiveId(null);
-    gateway.listChats().then(list => { if (request === latest.current) setChats(list); }).catch(() => {});
-  }, [gateway]);
-
-  const message = (failure: unknown, fallback: string) => failure instanceof Error ? failure.message : fallback;
-
-  const upsert = useCallback((saved: ChatSummary) => {
-    setChats(current => [saved, ...current.filter(chat => chat.id !== saved.id)]);
-  }, []);
+  // Folds `current` (the screen's live state) back into the chat it belongs to before switching away from it.
+  const keep = (list: Chat[], current: ChatSession) =>
+    list.map(chat => chat.id === activeId ? { ...chat, session: current } : chat);
 
   return {
-    chats,
+    chats: byRecent(chats),
     activeId,
 
-    // Leaves the open chat; the next save starts a new one.
-    startNew() { setActiveId(null); },
+    // Called after Run: stores the result, names the chat from its first input (once, the first time it
+    // produces something), and moves it to the top.
+    commit(current: ChatSession, title: string) {
+      const active = chats.find(chat => chat.id === activeId);
+      if (!active) return;
+      const updated: Chat = {
+        ...active, session: current,
+        title: active.title === NEW_CHAT_TITLE ? title : active.title,
+        updatedAt: new Date().toISOString(),
+      };
+      setChats(list => list.map(chat => chat.id === activeId ? updated : chat));
+    },
 
-    // Saves the open chat, or creates it on the first save. Failing to save is reported but never blocks the app.
-    async save(title: string, data: ChatData) {
-      const id = activeId ?? crypto.randomUUID();
+    // Starts a fresh chat, unless the current one is still empty (no point in two blank chats at once).
+    create(current: ChatSession): ChatSession | null {
+      if (isBlank(current)) return null;
+      const fresh = newChat(current.input, current.outputType);
+      setChats(list => [fresh, ...keep(list, current)]);
+      setActiveId(fresh.id);
+      return fresh.session;
+    },
+
+    select(id: string, current: ChatSession): ChatSession | null {
+      const target = chats.find(chat => chat.id === id);
+      if (!target || id === activeId) return null;
+      setChats(list => keep(list, current));
       setActiveId(id);
-      try { upsert(await gateway.saveChat(id, title, data)); }
-      catch (failure) { reportError(message(failure, "Could not save this chat.")); }
+      return target.session;
     },
 
-    async open(id: string): Promise<Chat | null> {
-      try {
-        const chat = await gateway.getChat(id);
-        setActiveId(id);
-        return chat;
-      } catch (failure) {
-        reportError(message(failure, "Could not open this chat."));
-        return null;
+    // Removing the active chat switches to the next most recent one, starting a fresh chat if none are left.
+    remove(id: string, current: ChatSession): ChatSession | null {
+      const remaining = chats.filter(chat => chat.id !== id);
+      if (remaining.length === 0) {
+        const fresh = newChat();
+        setChats([fresh]); setActiveId(fresh.id);
+        return fresh.session;
       }
+      setChats(keep(remaining, current));
+      if (id !== activeId) return null;
+      const next = byRecent(remaining)[0];
+      setActiveId(next.id);
+      return next.session;
     },
 
-    async remove(id: string) {
-      try {
-        await gateway.deleteChat(id);
-        setChats(current => current.filter(chat => chat.id !== id));
-        if (activeId === id) setActiveId(null);
-      } catch (failure) { reportError(message(failure, "Could not delete this chat.")); }
+    reset(): ChatSession {
+      const fresh = newChat();
+      setChats([fresh]); setActiveId(fresh.id);
+      return fresh.session;
     },
   };
 }
