@@ -1,8 +1,6 @@
 import io
-
-from fastapi import APIRouter, Depends, File as UploadFileDependency, Form, Response, UploadFile
+from fastapi import APIRouter, Depends, File as UploadFileDependency, Response, Form, UploadFile
 from pydantic import BaseModel
-
 from CommonErrors.Errors import ExternalServiceError, ValidationError
 from AI.application.AIWorkflowService import AIOperation, AIWorkflowService
 from AI.application.ModelCatalogService import ModelCatalogService
@@ -114,6 +112,7 @@ def buildAIRouter(
         symmetric_key: str | None = Form(None),
         upload: UploadFile = UploadFileDependency(...),
         username: str = Depends(current_user),
+        prompt: str | None = Form(None),
     ) -> AIResultResponse:
         files.requireReplaceable(username, output_entry_id, symmetric_key)  # before the slow AI work
         content = upload.file.read()
@@ -139,6 +138,7 @@ def buildAIRouter(
                 content.decode("utf-8"),
                 output_entry_id,
                 llm_model_id,
+                prompt,
             )
             return save_output(output_file, output_parent_id, output_name, operation, username, None, llm_model_id,
                                symmetric_key)
@@ -153,13 +153,13 @@ def buildAIRouter(
                 if llm_model_id is None:
                     raise ValidationError("llm_model_id is required for BOTH.")
                 catalog.require_model(llm_model_id, "summarizer")
-
             output_file = workflow.execute(
                 operation,
                 input_file,
                 output_entry_id,
                 ocr_model_id,
                 llm_model_id,
+                prompt,
             )
             return save_output(
                 output_file,
@@ -197,10 +197,6 @@ def buildAIRouter(
                         raise ValidationError("This PDF contains scanned pages; run OCR before summarizing.")
                     if ocr_model_id is None:
                         raise ValidationError("ocr_model_id is required to read scanned PDF pages.")
-                    if ocr_model_id != "rapidocr-standard":
-                        raise ValidationError(
-                            "Scanned PDF pages require RapidOCR; CRNN and TrOCR recognize cropped text lines."
-                        )
                     catalog.require_model(ocr_model_id, "ocr")
                     if operation is AIOperation.BOTH and not used_ocr:
                         if llm_model_id is None:
@@ -228,7 +224,13 @@ def buildAIRouter(
                 if llm_model_id is None:
                     raise ValidationError("llm_model_id is required for text processing.")
                 catalog.require_model(llm_model_id, "summarizer")
-                output_file = workflow.execute_text(operation, text, output_entry_id, llm_model_id)
+                output_file = workflow.execute_text(
+                    operation, 
+                    text, 
+                    output_entry_id, 
+                    llm_model_id,
+                    prompt
+                )
 
             return save_output(
                 output_file,

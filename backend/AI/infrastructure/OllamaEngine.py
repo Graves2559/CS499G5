@@ -12,7 +12,6 @@ DEFAULT_SUMMARY_PROMPT = "Summarize the following text. Keep important facts and
 class OllamaEngine:
     def __init__(self, default_model: str = "llama3.1:8b"):
         self.default_model = default_model
-
     def summarize_file(self, input_file: File, model_id: str) -> SummaryResult:
         data = input_file.getData()
         if isinstance(data, bytes):
@@ -24,7 +23,10 @@ class OllamaEngine:
             text = str(data)
         return self.summarize_text(text, model_id)
 
-    def summarize_text(self, text: str, model_id: str) -> SummaryResult:
+    def custom_prompt(self, text: str, model_id: str, prompt: str) -> SummaryResult:
+        return self.summarize_text(text, model_id, prompt)
+
+    def summarize_text(self, text: str, model_id: str, prompt: str = DEFAULT_SUMMARY_PROMPT) -> SummaryResult:
         text = text.strip()
         if not text:
             raise ValidationError("Text to summarize must not be empty.")
@@ -32,15 +34,15 @@ class OllamaEngine:
             raise ValidationError(f"Text to summarize must be {MAX_SUMMARY_INPUT} characters or fewer.")
 
         model = model_id or self.default_model
-        prompt = (
-            f"{DEFAULT_SUMMARY_PROMPT}\n\n"
+        LLMprompt = (
+            f"{prompt}\n\n"
             f"{text}"
         )
         try:
             import ollama
             response: Any = ollama.chat(
                 model=model,
-                messages=[{"role": "user", "content": prompt}],
+                messages=[{"role": "user", "content": LLMprompt}],
             )
         except ollama.ResponseError as error:
             raise ExternalServiceError(
