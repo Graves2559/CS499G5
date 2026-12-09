@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Settings } from "lucide-react";
-import type { AIModel, InputType, OutputType, Preferences, ProcessingOptions } from "./types";
+import type { AIModel, WorkspaceInputType as InputType, OutputType, Preferences, ProcessingOptions } from "./types";
 import { uploadProblem } from "./domain/uploads";
 import { titleFor, type ChatSession } from "./domain/chats";
 import { useFileUrl } from "./hooks/useFileUrl";
@@ -48,16 +48,23 @@ export default function Home() {
   const auth = useAuth(api);
   const files = useFiles(api, !!auth.user, setError);
   const security = useSecurity(api, !!auth.user);
-  // The "Recent" chats for this tab; not yet persisted (see useChats.ts), so they reset on refresh/sign-out.
-  const chats = useChats();
+  const chats = useChats(api, !!auth.user, setError);
 
-  const snapshot = (): ChatSession => ({ input, outputType, text, ocrText, summary, processingOptions, inputFile, outputPdf, status });
+  const snapshot = (): ChatSession => ({
+    input: input === "Texts" ? "Texts" : isPdf ? "PDF" : "Image",
+    outputType, text, ocrText, summary, processingOptions,
+    imageFile: isPdf ? null : inputFile, pdfFile: isPdf ? inputFile : null,
+    outputImage: null, outputPdf, status,
+  });
 
   function showSession(session: ChatSession | null) {
     if (!session) return;
-    setInput(session.input); setOutputType(session.outputType); setText(session.text); setOcrText(session.ocrText); setSummary(session.summary);
+    discardAudio();
+    setInput(session.input === "Texts" ? "Texts" : "File");
+    setOutputType(["Text", "Summary", "PDF"].includes(session.outputType) ? session.outputType : "Text");
+    setText(session.text); setOcrText(session.ocrText ?? (session.input === "Texts" ? session.text : "")); setSummary(session.summary);
     setProcessingOptions(current => ({ ...session.processingOptions, volume: current.volume }));
-    setInputFile(session.inputFile); setOutputPdf(session.outputPdf);
+    setInputFile(session.input === "PDF" ? session.pdfFile : session.imageFile); setOutputPdf(session.outputPdf);
     setStatus(session.status); setError(""); setWord("");
   }
 
@@ -87,7 +94,8 @@ export default function Home() {
   }
 
   const activeFile = input === "File" ? inputFile : null;
-  const previewOriginalPdf = outputType === "PDF" && !processingOptions.pdf && isPdf && (!outputPdf || outputPdf === activeFile);
+  const hasCustomPrompt = !!processingOptions.prompt.trim();
+  const previewOriginalPdf = !hasCustomPrompt && outputType === "PDF" && !processingOptions.pdf && isPdf && (!outputPdf || outputPdf === activeFile);
   const canRun = (input === "Texts" ? !!text.trim() : !!activeFile) && !processing;
 
   function chooseFile(candidate?: File) {
@@ -105,6 +113,7 @@ export default function Home() {
   }
 
   async function summarize(content: Blob, filename: string, operation: "llm" | "ocr" | "both", busyMessage: string) {
+    discardAudio();
     setProcessing(true); setStatus(busyMessage); setError("");
     if (processingOptions.pdf || operation !== "ocr") setOutputPdf(null);
     try {
@@ -116,22 +125,24 @@ export default function Home() {
         outputName,
         ocrModelId: operation !== "llm" ? selectedOcrModel : undefined,
         llmModelId: operation !== "ocr" ? selectedModel : undefined,
+        prompt: operation !== "ocr" ? processingOptions.prompt.trim() || undefined : undefined,
         content,
         filename,
         symmetricKey: files.keyForEntry("output-text"),
       });
       files.recordServerText("output", result.data, outputName);
+      let savedResult: Partial<ChatSession> = operation === "ocr"
+        ? { ocrText: result.data, summary: "", outputType: "Text", status: "OCR complete.", outputPdf: isPdf ? inputFile : null }
+        : { ocrText: input === "Texts" ? text : ocrText, summary: result.data, outputType: "Summary", outputPdf: null, status: "Summary ready." };
       if (operation === "ocr") {
         setOcrText(result.data);
         setSummary("");
         setOutputType("Text");
         setStatus("OCR complete. Click Summarize below the recognized text when ready.");
-        saveChat({ ocrText: result.data, summary: "", outputType: "Text" });
       } else {
         setSummary(result.data);
         setOutputType("Summary");
         setStatus("Summary ready.");
-        saveChat({ summary: result.data, outputType: "Summary" });
       }
       if (processingOptions.pdf) {
         setStatus("Creating PDF...");
@@ -140,7 +151,14 @@ export default function Home() {
           setOutputPdf(pdf);
           files.storeFile("output", pdf);
           setOutputType("PDF");
-          saveChat({ outputPdf: pdf, outputType: "PDF" });
+          savedResult = {
+            ...savedResult,
+            outputPdf: pdf,
+            outputType: "PDF",
+            ocrText: operation === "ocr" ? result.data : input === "Texts" ? text : ocrText,
+            summary: operation === "ocr" ? "" : result.data,
+            status: operation === "ocr" ? "OCR PDF ready." : "Summary PDF ready.",
+          };
           setStatus(operation === "ocr"
             ? "OCR PDF ready. Select Text to review or summarize it."
             : "Summary PDF ready.");
@@ -149,6 +167,7 @@ export default function Home() {
           setStatus("");
         }
       }
+      saveChat(savedResult);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not process this.");
       setStatus("");
@@ -174,15 +193,21 @@ export default function Home() {
       files.storeFile("output", activeFile);
       setOutputPdf(activeFile);
       setStatus("PDF ready.");
-      saveChat({ outputPdf: activeFile, outputType: "PDF" });
+      saveChat({ outputPdf: activeFile, outputType: "PDF", status: "PDF ready." });
       return;
     }
     if (!selectedOcrModel) { setError("No OCR model is available."); return; }
+    if (hasCustomPrompt && !selectedModel) { setError("No language model is available to process your prompt."); return; }
 
-    // Keep uploaded PDFs available while showing the recognized text.
-    files.storeFile("output", activeFile);
-    setOutputPdf(isPdf ? activeFile : null);
-    await summarize(activeFile, activeFile.name, "ocr", "Extracting text...");
+    // A prompt needs both document extraction and the language model.
+    if (hasCustomPrompt) {
+      await summarize(activeFile, activeFile.name, "both", "Processing your prompt...");
+    } else {
+      // Keep uploaded PDFs available while showing the recognized text.
+      files.storeFile("output", activeFile);
+      setOutputPdf(isPdf ? activeFile : null);
+      await summarize(activeFile, activeFile.name, "ocr", "Extracting text...");
+    }
   }
     // ---- Text to speech: Play -> Pause -> Resume ----
     const audio = useRef<HTMLAudioElement | null>(null);
@@ -249,7 +274,7 @@ export default function Home() {
     <div className="workspace">
       <ChatSideBar chats={chats.chats} activeId={chats.activeId}
         onNew={() => showSession(chats.create(snapshot()))}
-        onSelect={id => showSession(chats.select(id, snapshot()))}
+        onSelect={id => { void chats.select(id, snapshot()).then(showSession); }}
         onDelete={id => showSession(chats.remove(id, snapshot()))} />
       <main className="panels">
         <InputPanel
@@ -260,7 +285,7 @@ export default function Home() {
           error={error}
           status={status}
           canRun={canRun}
-          runLabel={input === "Texts" ? "Summarize" : previewOriginalPdf ? "Show PDF" : "Run OCR"}
+          runLabel={hasCustomPrompt ? "Run" : input === "Texts" ? "Summarize" : previewOriginalPdf ? "Show PDF" : "Run OCR"}
           models={models}
           selectedModel={selectedModel}
           selectedOcrModel={selectedOcrModel}
@@ -289,6 +314,7 @@ export default function Home() {
           onSpeak={() => { void toggleSpeech(); }}
           speech={speech}
           canSpeak={!!speakableText.trim()}
+          onDefine={word => api.define(word)}
         />
       </main>
     </div>

@@ -1,8 +1,8 @@
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { useState, type Dispatch, type SetStateAction, type SyntheticEvent } from "react";
 import type { OutputType } from "../types";
 import { useFileUrl } from "../hooks/useFileUrl";
 import { saveDownload } from "../infrastructure/download";
-import { Plus, ChevronDown, Download, BookOpen, Play, Pause, Loader2 } from "lucide-react";
+import { Plus, ChevronDown, Download, BookOpen, Play, Pause, Loader2, X } from "lucide-react";
 
 type OutputPanelProps = {
   outputType: OutputType;
@@ -18,22 +18,54 @@ type OutputPanelProps = {
   onSpeak: () => void;
   speech: "idle" | "loading" | "playing" | "paused";
   canSpeak: boolean;
+  onDefine: (word: string) => Promise<string>;
 };
 
-export default function OutputPanel({ outputType, setOutputType, summary, ocrText, canSummarize, processing, onSummarize, outputPdf, word, setWord, onSpeak, speech, canSpeak }: OutputPanelProps) {
+export default function OutputPanel({ outputType, setOutputType, summary, ocrText, canSummarize, processing, onSummarize, outputPdf, word, setWord, onSpeak, speech, canSpeak, onDefine }: OutputPanelProps) {
   const outputPdfUrl = useFileUrl(outputPdf);
-  const [defineNotice, setDefineNotice] = useState("");
+  const [defineNotice, setDefineNotice] = useState(""); const [defining, setDefining] = useState(false);
+  const [definitionOpen, setDefinitionOpen] = useState(false);
+
+  function handleWordSelect(e: SyntheticEvent<HTMLTextAreaElement>) {
+    const field = e.currentTarget;
+    const raw = field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0).trim();
+    const cleaned = raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+    const isSingleWord = /^[\p{L}\p{N}\p{M}]+(?:['’\-][\p{L}\p{N}\p{M}]+)*$/u.test(cleaned);
+    if (!isSingleWord) return;
+    setWord(cleaned);
+    setDefinitionOpen(true);
+    setDefineNotice("");
+  }
 
   function downloadPdf() {
     if (outputPdf) saveDownload(outputPdf, outputPdf.name);
   }
 
+  async function handleDefine() {
+    if (!word || defining) return;
+    setDefining(true);
+    setDefineNotice("Looking up definition...");
+    try { setDefineNotice(await onDefine(word)); } catch (failure) { setDefineNotice(failure instanceof Error ? failure.message : "Could not load definition."); } finally { setDefining(false); }
+  }
+
+  const definitionPanel = word && <aside className="definition-side" aria-label="Definition panel">
+    <h3><BookOpen size={16} />Define</h3>
+    <p className="selected-word">{word}</p>
+    <button className="pill" disabled={defining} onMouseDown={e => e.preventDefault()} onClick={() => void handleDefine()}>Define</button>
+    {definitionOpen && word && <button type="button" aria-label="Close definition" onClick={() => { setDefinitionOpen(false); setWord(""); setDefineNotice(""); }}> <X size={16} /> </button>}
+    {defineNotice && <p className="muted-copy" role="status">{defineNotice}</p>}
+  </aside>;
+
   return (<section className="panel output-panel" aria-labelledby="output-title">
-          <div className="panel-heading"><h2 id="output-title">Output</h2><div className="select-wrap"><select aria-label="Output type" value={outputType} onChange={e => { setOutputType(e.target.value as OutputType); setWord(""); }}><option>Text</option><option>Summary</option></select><ChevronDown size={16} /></div></div>
+          <div className="panel-heading"><h2 id="output-title">Output</h2><div className="select-wrap"><select aria-label="Output type" value={outputType} onChange={e => { setOutputType(e.target.value as OutputType); setWord(""); }}><option>Text</option><option>Summary</option><option>PDF</option></select><ChevronDown size={16} /></div></div>
           <div className="output-body result-body">
             {outputType === "Text" ? <>
-              <textarea className="text-input summary-text" aria-label="Text output" readOnly value={ocrText}
-                placeholder="Run OCR on a file or submit text to see it here." />
+              <div className="summary-layout">
+                <textarea className="text-input summary-text" aria-label="Text output" readOnly value={ocrText}
+                  placeholder="Run OCR on a file or submit text to see it here."
+                  onSelect={handleWordSelect} />
+                {definitionPanel}
+              </div>
               <div className="actions">
                 <button className="run-button" type="button" disabled={!canSummarize || processing} onClick={onSummarize}>
                   {processing ? "Summarizing..." : "Summarize"}
@@ -43,18 +75,8 @@ export default function OutputPanel({ outputType, setOutputType, summary, ocrTex
               <div className="summary-layout">
                 <textarea className="text-input summary-text" aria-label="Summary output" readOnly value={summary}
                   placeholder="Click Summarize to create a summary."
-                  onBlur={e => { if (!(e.relatedTarget instanceof Element) || !e.relatedTarget.closest(".definition-side")) setWord(""); }}
-                  onSelect={e => {
-                    const field = e.currentTarget;
-                    setWord(field.value.slice(field.selectionStart, field.selectionEnd).trim());
-                    setDefineNotice("");
-                  }} />
-                {word && <aside className="definition-side" aria-label="Definition panel">
-                  <h3><BookOpen size={16} />Define</h3>
-                  <p className="selected-word">{word}</p>
-                  <button className="pill" onMouseDown={e => e.preventDefault()} onClick={() => setDefineNotice("Definitions are not connected yet.")}>Define</button>
-                  {defineNotice && <p className="muted-copy" role="status">{defineNotice}</p>}
-                </aside>}
+                  onSelect={handleWordSelect} />
+                {definitionPanel}
               </div>
             </> : outputType === "PDF" && outputPdf && outputPdfUrl ? <>
               <object className="pdf-viewer" data={outputPdfUrl} type="application/pdf" aria-label={`PDF preview: ${outputPdf.name}`}><p>This browser cannot preview this PDF. Use Download PDF below.</p></object>

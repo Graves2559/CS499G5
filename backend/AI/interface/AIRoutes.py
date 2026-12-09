@@ -1,13 +1,11 @@
 import io
-
-from fastapi import APIRouter, Depends, File as UploadFileDependency, Form, Response, UploadFile
+from fastapi import APIRouter, Depends, File as UploadFileDependency, Response, Form, UploadFile
 from pydantic import BaseModel
-
 from CommonErrors.Errors import ExternalServiceError, ValidationError
 from AI.application.AIWorkflowService import AIOperation, AIWorkflowService
 from AI.application.ModelCatalogService import ModelCatalogService
 from AI.domain.Models import ModelInfo
-from AI.interface.Schema import AIResultResponse, ModelResponse
+from AI.interface.Schema import AIResultResponse, DefineRequest, DefineResponse, ModelResponse
 from WI29_Server.application.AuthService import AuthService
 from WI29_Server.application.FileService import FileService
 from WI29_Server.domain.Files import detectContentType
@@ -100,6 +98,25 @@ def buildAIRouter(
         except Exception as error:
             raise ExternalServiceError("Text to speech failed (gTTS needs internet).") from error
         return Response(content=buffer.getvalue(), media_type="audio/mpeg")
+    
+    @router.post("/define", response_model=DefineResponse)
+    def define(request: DefineRequest, _username: str = Depends(current_user)) -> DefineResponse:
+        word = request.word.strip()
+        if not word or len(word.split()) != 1:
+            raise ValidationError("Enter one word to define.")
+        model_id = "llama3.1:8b"
+        catalog.require_model(model_id, "summarizer")
+        output_file = workflow.execute_text(
+            AIOperation.LLM,
+            word,
+            "definition",
+            model_id,
+            f"Define the word '{word}' in a concise manner. Format as such: (Word)(Part of Speech): (Definition). If there are multiple definitions, list them all. Add a new line after the word, and a new line after each definiton or when moving to a new part of speech.",
+        )
+        definition = output_file.getData()
+        if not isinstance(definition, str):
+            raise TypeError("Definition output must be text.")
+        return DefineResponse(definition=definition)
 
 
     @router.post("/process", response_model=AIResultResponse)
@@ -114,6 +131,7 @@ def buildAIRouter(
         symmetric_key: str | None = Form(None),
         upload: UploadFile = UploadFileDependency(...),
         username: str = Depends(current_user),
+        prompt: str | None = Form(None),
     ) -> AIResultResponse:
         files.requireReplaceable(username, output_entry_id, symmetric_key)  # before the slow AI work
         content = upload.file.read()
@@ -139,6 +157,7 @@ def buildAIRouter(
                 content.decode("utf-8"),
                 output_entry_id,
                 llm_model_id,
+                prompt,
             )
             return save_output(output_file, output_parent_id, output_name, operation, username, None, llm_model_id,
                                symmetric_key)
@@ -153,13 +172,13 @@ def buildAIRouter(
                 if llm_model_id is None:
                     raise ValidationError("llm_model_id is required for BOTH.")
                 catalog.require_model(llm_model_id, "summarizer")
-
             output_file = workflow.execute(
                 operation,
                 input_file,
                 output_entry_id,
                 ocr_model_id,
                 llm_model_id,
+                prompt,
             )
             return save_output(
                 output_file,
@@ -197,10 +216,6 @@ def buildAIRouter(
                         raise ValidationError("This PDF contains scanned pages; run OCR before summarizing.")
                     if ocr_model_id is None:
                         raise ValidationError("ocr_model_id is required to read scanned PDF pages.")
-                    if ocr_model_id != "rapidocr-standard":
-                        raise ValidationError(
-                            "Scanned PDF pages require RapidOCR; CRNN and TrOCR recognize cropped text lines."
-                        )
                     catalog.require_model(ocr_model_id, "ocr")
                     if operation is AIOperation.BOTH and not used_ocr:
                         if llm_model_id is None:
@@ -228,7 +243,13 @@ def buildAIRouter(
                 if llm_model_id is None:
                     raise ValidationError("llm_model_id is required for text processing.")
                 catalog.require_model(llm_model_id, "summarizer")
-                output_file = workflow.execute_text(operation, text, output_entry_id, llm_model_id)
+                output_file = workflow.execute_text(
+                    operation, 
+                    text, 
+                    output_entry_id, 
+                    llm_model_id,
+                    prompt
+                )
 
             return save_output(
                 output_file,

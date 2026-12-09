@@ -1,4 +1,5 @@
 from AI.application.Ports import Summarizer
+from CommonErrors.Errors import ValidationError
 from FolderStructure_User.StorageNode import File
 
 
@@ -15,6 +16,17 @@ class LLMService:
     def process_text(self, text: str, output_entry_id: str, model_id: str) -> File:
         """Run the LLM stage on text produced by a preceding OCR stage."""
         result = self.summarizer.summarize_text(text, model_id)
+        return self._output_file(output_entry_id, result.text)
+
+    def process_custom_prompt(self, text: str | File, output_entry_id: str, model_id: str, prompt: str) -> File:
+        if isinstance(text, File):
+            text = text.getData()
+            if isinstance(text, bytes):
+                try:
+                    text = text.decode("utf-8")
+                except UnicodeDecodeError as error:
+                    raise ValidationError("LLM input must be UTF-8 text.") from error
+        result = self.summarizer.custom_prompt(text, model_id, prompt)
         return self._output_file(output_entry_id, result.text)
 
     @staticmethod

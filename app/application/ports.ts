@@ -45,6 +45,7 @@ export type AIProcessRequest = {
   outputName: string;
   ocrModelId?: string;
   llmModelId?: string;
+  prompt?: string;
   content: Blob;
   filename: string;
   // Only when the output file is already encrypted: the new output is then saved encrypted too.
@@ -61,6 +62,7 @@ export interface AIGateway {
   listModels(): Promise<AIModel[]>;
   // Runs OCR and/or LLM summarization server-side; the result is already saved as outputEntryId.
   process(request: AIProcessRequest): Promise<AIProcessResult>;
+  define(word: string): Promise<string>;
 }
 
 export type IdentityOptions = {

@@ -5,7 +5,7 @@ from AI.domain.Results import SummaryResult
 from FolderStructure_User.StorageNode import File
 
 
-MAX_SUMMARY_INPUT = 12000
+MAX_CHUNK_INPUT = 12000
 DEFAULT_SUMMARY_PROMPT = "Summarize the following text. Keep important facts and do not invent information."
 
 
@@ -24,23 +24,35 @@ class OllamaEngine:
             text = str(data)
         return self.summarize_text(text, model_id)
 
-    def summarize_text(self, text: str, model_id: str) -> SummaryResult:
+    def custom_prompt(self, text: str, model_id: str, prompt: str) -> SummaryResult:
+        return self.summarize_text(text, model_id, prompt)
+
+    def summarize_text(self, text: str, model_id: str, prompt: str = DEFAULT_SUMMARY_PROMPT) -> SummaryResult:
         text = text.strip()
         if not text:
             raise ValidationError("Text to summarize must not be empty.")
-        if len(text) > MAX_SUMMARY_INPUT:
-            raise ValidationError(f"Text to summarize must be {MAX_SUMMARY_INPUT} characters or fewer.")
-
+        
+        if len(text) > MAX_CHUNK_INPUT:
+            # Split the text into chunks and summarize each chunk
+            summaries = []
+            output = ""
+            for i in range(len(text) // MAX_CHUNK_INPUT + 1):
+                chunk = text[i * MAX_CHUNK_INPUT : (i + 1) * MAX_CHUNK_INPUT]
+                summary = self.summarize_text(chunk, model_id, "You are summarizing a chunk of text."+str(i+1)+"/"+str(len(text) // MAX_CHUNK_INPUT + 1) + "Don't invent information. Keep important facts.")
+                summaries.append(summary)
+            for i in range(len(summaries)):
+                output += summaries[i].text + "\n"
+            return self.summarize_text(output, model_id, "You are summarizing the summaries of the chunks. Include a brief overview of the main points. Then a conclusion if its fitting. Don't have a header explaining the output. Don't invent information. Keep important facts.")   
         model = model_id or self.default_model
-        prompt = (
-            f"{DEFAULT_SUMMARY_PROMPT}\n\n"
+        LLMprompt = (
+            f"{prompt.strip() or DEFAULT_SUMMARY_PROMPT}\n\n"
             f"{text}"
         )
         try:
             import ollama
             response: Any = ollama.chat(
                 model=model,
-                messages=[{"role": "user", "content": prompt}],
+                messages=[{"role": "user", "content": LLMprompt}],
             )
         except ollama.ResponseError as error:
             raise ExternalServiceError(

@@ -128,8 +128,13 @@ export const api: AuthGateway & FilesGateway & AIGateway & SecurityGateway & { s
     if (req.ocrModelId) form.append("ocr_model_id", req.ocrModelId);
     if (req.llmModelId) form.append("llm_model_id", req.llmModelId);
     if (req.symmetricKey) form.append("symmetric_key", req.symmetricKey);
+    if (req.prompt?.trim()) form.append("prompt", req.prompt.trim());
     form.append("upload", req.content, req.filename);
     const result = await (await request("/api/ai/process", { method: "POST", body: form })).json();
     return { entryId: result.entry_id, name: result.name, data: result.data };
   },
+  async define(word){
+    const result = await (await request("/api/ai/define", { method: "POST", ...json({ word }) })).json() as { definition: string };
+    return result.definition;
+  }
 };

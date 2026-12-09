@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Upload, ChevronDown, FileText, Settings } from "lucide-react";
-import type { AIModel, InputType, ProcessingOptions } from "../types";
+import type { AIModel, WorkspaceInputType as InputType, ProcessingOptions } from "../types";
 import ModelSelector from "./ModelSelector";
 
 type InputPanelProps = {

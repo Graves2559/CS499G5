@@ -26,6 +26,7 @@ class AIWorkflowService:
         output_entry_id: str,
         ocr_model_id: str | None = None,
         llm_model_id: str | None = None,
+        prompt: str | None = None,
     ) -> File:
         # The caller (route/controller) can pass the returned File to StorageManager/DB.
         if operation is AIOperation.OCR:
@@ -36,6 +37,8 @@ class AIWorkflowService:
         if operation is AIOperation.LLM:
             if llm_model_id is None:
                 raise ValidationError("llm_model_id is required for LLM")
+            if prompt and prompt.strip():
+                return self.llm.process_custom_prompt(input_file, output_entry_id, llm_model_id, prompt)
             return self.llm.process_file(input_file, output_entry_id, llm_model_id)
 
         if operation is AIOperation.BOTH:
@@ -44,6 +47,8 @@ class AIWorkflowService:
             # OCR creates an intermediate File; the LLM consumes only its data,
             # then creates the final output File.
             ocr_file = self.ocr.process_file(input_file, f"{output_entry_id}:ocr", ocr_model_id)
+            if prompt and prompt.strip():
+                return self.llm.process_custom_prompt(ocr_file.getData(), output_entry_id, llm_model_id, prompt)
             return self.llm.process_text(ocr_file.getData(), output_entry_id, llm_model_id)
 
         raise ValidationError(f"Unsupported AI operation: {operation}")
@@ -54,9 +59,12 @@ class AIWorkflowService:
         text: str,
         output_entry_id: str,
         llm_model_id: str | None = None,
+        prompt: str | None = None,
     ) -> File:
         if operation not in (AIOperation.LLM, AIOperation.BOTH):
             raise ValidationError("OCR is not supported for plain text input.")
         if llm_model_id is None:
             raise ValidationError("llm_model_id is required for text processing.")
+        if prompt and prompt.strip():
+            return self.llm.process_custom_prompt(text, output_entry_id, llm_model_id, prompt)
         return self.llm.process_text(text, output_entry_id, llm_model_id)
