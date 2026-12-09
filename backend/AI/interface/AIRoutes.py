@@ -108,6 +108,7 @@ def buildAIRouter(
         llm_model_id: str | None = Form(None),
         upload: UploadFile = UploadFileDependency(...),
         username: str = Depends(current_user),
+        prompt: str | None = Form(None),
     ) -> AIResultResponse:
         content = upload.file.read()
         content_type = detectContentType(content)
@@ -132,6 +133,7 @@ def buildAIRouter(
                 content.decode("utf-8"),
                 output_entry_id,
                 llm_model_id,
+                prompt,
             )
             return save_output(output_file, output_parent_id, output_name, operation, username, None, llm_model_id)
 
@@ -151,6 +153,7 @@ def buildAIRouter(
                 output_entry_id,
                 ocr_model_id,
                 llm_model_id,
+                prompt,
             )
             return save_output(
                 output_file,
@@ -214,7 +217,13 @@ def buildAIRouter(
                 if llm_model_id is None:
                     raise ValidationError("llm_model_id is required for text processing.")
                 catalog.require_model(llm_model_id, "summarizer")
-                output_file = workflow.execute_text(operation, text, output_entry_id, llm_model_id)
+                output_file = workflow.execute_text(
+                    operation, 
+                    text, 
+                    output_entry_id, 
+                    llm_model_id,
+                    prompt
+                )
 
             return save_output(
                 output_file,
