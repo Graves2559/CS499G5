@@ -184,6 +184,48 @@ export default function Home() {
     setOutputPdf(isPdf ? activeFile : null);
     await summarize(activeFile, activeFile.name, "ocr", "Extracting text...");
   }
+    // ---- Text to speech: Play -> Pause -> Resume ----
+    const audio = useRef<HTMLAudioElement | null>(null);
+    const audioText = useRef("");   // the text the current audio was made from
+    const [speech, setSpeech] = useState<"idle" | "loading" | "playing" | "paused">("idle");
+    const speakableText = outputType === "Summary" ? summary : ocrText;
+  
+    function discardAudio() {
+      audio.current?.pause();
+      audio.current = null;
+      audioText.current = "";
+      setSpeech("idle");
+    }
+  
+    async function toggleSpeech() {
+      if (speech === "loading") return;
+      // Same text already loaded: pause or resume it instead of fetching again
+      if (audio.current && audioText.current === speakableText) {
+        if (speech === "playing") { audio.current.pause(); setSpeech("paused"); }
+        else { await audio.current.play(); setSpeech("playing"); }
+        return;
+      }
+      if (!speakableText.trim()) return;
+      discardAudio();                 // the text changed, so drop the old audio
+      setSpeech("loading");
+      try {
+        const player = new Audio(URL.createObjectURL(await api.speak(speakableText)));
+        player.volume = processingOptions.volume / 100;
+        player.onended = () => discardAudio();
+        audio.current = player;
+        audioText.current = speakableText;
+        await player.play();
+        setSpeech("playing");
+      } catch (failure) {
+        discardAudio();
+        setError(failure instanceof Error ? failure.message : "Could not read this aloud.");
+      }
+    }
+  
+    // The volume slider in Settings changes audio that is already playing
+    useEffect(() => { if (audio.current) audio.current.volume = processingOptions.volume / 100; }, [processingOptions.volume]);
+    // Stop the audio if the page closes
+    useEffect(() => () => { audio.current?.pause(); }, []);
 
   async function summarizeOcrText() {
     if (!ocrText.trim()) {
@@ -244,6 +286,9 @@ export default function Home() {
           outputPdf={outputPdf}
           word={word}
           setWord={setWord}
+          onSpeak={() => { void toggleSpeech(); }}
+          speech={speech}
+          canSpeak={!!speakableText.trim()}
         />
       </main>
     </div>
