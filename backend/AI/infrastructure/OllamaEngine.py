@@ -12,6 +12,7 @@ DEFAULT_SUMMARY_PROMPT = "Summarize the following text. Keep important facts and
 class OllamaEngine:
     def __init__(self, default_model: str = "llama3.1:8b"):
         self.default_model = default_model
+
     def summarize_file(self, input_file: File, model_id: str) -> SummaryResult:
         data = input_file.getData()
         if isinstance(data, bytes):
@@ -35,7 +36,7 @@ class OllamaEngine:
 
         model = model_id or self.default_model
         LLMprompt = (
-            f"{prompt}\n\n"
+            f"{prompt.strip() or DEFAULT_SUMMARY_PROMPT}\n\n"
             f"{text}"
         )
         try:

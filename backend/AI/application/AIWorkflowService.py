@@ -37,10 +37,9 @@ class AIWorkflowService:
         if operation is AIOperation.LLM:
             if llm_model_id is None:
                 raise ValidationError("llm_model_id is required for LLM")
-            if prompt is None:
-                return self.llm.process_file(input_file, output_entry_id, llm_model_id)
-            else:
+            if prompt and prompt.strip():
                 return self.llm.process_custom_prompt(input_file, output_entry_id, llm_model_id, prompt)
+            return self.llm.process_file(input_file, output_entry_id, llm_model_id)
 
         if operation is AIOperation.BOTH:
             if ocr_model_id is None or llm_model_id is None:
@@ -48,9 +47,9 @@ class AIWorkflowService:
             # OCR creates an intermediate File; the LLM consumes only its data,
             # then creates the final output File.
             ocr_file = self.ocr.process_file(input_file, f"{output_entry_id}:ocr", ocr_model_id)
-            if prompt is None:
-                return self.llm.process_text(ocr_file.getData(), output_entry_id, llm_model_id)
-            return self.llm.process_custom_prompt(ocr_file.getData(), output_entry_id, llm_model_id, prompt)
+            if prompt and prompt.strip():
+                return self.llm.process_custom_prompt(ocr_file.getData(), output_entry_id, llm_model_id, prompt)
+            return self.llm.process_text(ocr_file.getData(), output_entry_id, llm_model_id)
 
         raise ValidationError(f"Unsupported AI operation: {operation}")
 
@@ -66,7 +65,6 @@ class AIWorkflowService:
             raise ValidationError("OCR is not supported for plain text input.")
         if llm_model_id is None:
             raise ValidationError("llm_model_id is required for text processing.")
-        if prompt is None:
-            return self.llm.process_text(text, output_entry_id, llm_model_id)
-        else:
+        if prompt and prompt.strip():
             return self.llm.process_custom_prompt(text, output_entry_id, llm_model_id, prompt)
+        return self.llm.process_text(text, output_entry_id, llm_model_id)

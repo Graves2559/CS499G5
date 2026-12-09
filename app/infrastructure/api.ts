@@ -110,6 +110,7 @@ export const api: AuthGateway & FilesGateway & AIGateway & SecurityGateway & { s
     form.append("output_name", req.outputName);
     if (req.ocrModelId) form.append("ocr_model_id", req.ocrModelId);
     if (req.llmModelId) form.append("llm_model_id", req.llmModelId);
+    if (req.prompt?.trim()) form.append("prompt", req.prompt.trim());
     form.append("upload", req.content, req.filename);
     const result = await (await request("/api/ai/process", { method: "POST", body: form })).json();
     return { entryId: result.entry_id, name: result.name, data: result.data };

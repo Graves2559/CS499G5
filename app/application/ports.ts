@@ -40,6 +40,7 @@ export type AIProcessRequest = {
   outputName: string;
   ocrModelId?: string;
   llmModelId?: string;
+  prompt?: string;
   content: Blob;
   filename: string;
 };

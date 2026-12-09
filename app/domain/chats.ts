@@ -7,6 +7,7 @@ export type ChatSession = {
   outputType: OutputType;
   text: string;
   summary: string;
+  ocrText?: string;
   processingOptions: ProcessingOptions;
   imageFile: File | null;
   pdfFile: File | null;
