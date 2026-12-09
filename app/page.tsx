@@ -217,7 +217,7 @@ function saveChat(changes: Partial<ChatSession>) {
     </header>
     <div className="workspace">
       <aside className="sidebar" aria-label="Recent chats">
-        <div className="sidebar-heading"><h2>Recent</h2><button className="pill"><Plus size={13} />New chat</button></div>
+        <div className="sidebar-heading"><h2>Recent</h2><button className="pill"><Plus size={13} />New document</button></div>
       </aside>
       <ChatSidebar chats={chats.chats} activeId={chats.activeId}
         onNew={() => showSession(chats.create(snapshot()))}
