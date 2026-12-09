@@ -6,7 +6,11 @@ HTTP routes for a signed-in user's folders and files (all need the session cooki
     POST  /api/folders             {id, parentId, name, description}
     PATCH /api/entries/{id}        {name?, description?, favorite?}   (favorite: files only)
     PUT   /api/files/{id}          multipart: parentId, name, description, file (create or replace)
-    GET   /api/files/{id}/content  download the file content
+    DELETE /api/files/{id}         deletes the file (files only -- folders cannot be deleted)
+    GET   /api/files/{id}/content  the file content: with X-Symmetric-Key, the decrypted plaintext for an
+                                   encrypted file; without it, the content exactly as stored (the real
+                                   AES-GCM ciphertext if encrypted, so a plain download is the genuinely
+                                   encrypted bytes, not a decrypted copy)
     POST  /api/files/{id}/encrypt  {symmetricKey}   encrypts this file's content in place
     POST  /api/files/{id}/decrypt  {symmetricKey}   decrypts this file's content in place
 '''
@@ -19,7 +23,7 @@ from CommonErrors.Errors import UnauthorizedError
 from WI29_Server.application.AuthService import AuthService
 from WI29_Server.application.FileService import FileService
 from WI29_Server.domain.Files import MAX_FILE_BYTES, FileEntry, Folder
-from WI29_Server.interface.Schemas import EntryPatch, FolderBody, RotateKeyBody
+from WI29_Server.interface.Schemas import EncryptFileBody, EntryPatch, FolderBody, RotateKeyBody
 from WI29_Server.interface.Session import makeCurrentUser
 
 SYMMETRIC_KEY_HEADER = "X-Symmetric-Key"
@@ -67,8 +71,15 @@ def buildFileRouter(auth: AuthService, files: FileService) -> APIRouter:
         size, contentType = files.putFile(username, entry_id, parentId, name, description, content, symmetricKey)
         return {"id": entry_id, "size": size, "mimeType": contentType}
 
+    # Deletes a file and its content. Folders (including Input, Output and Favorites) cannot be deleted.
+    @router.delete("/api/files/{entry_id}")
+    def deleteFile(entry_id: str, username: str = Depends(currentUser)):
+        files.deleteFile(username, entry_id)
+        return {"id": entry_id}
+
     # The symmetric key travels as a header, never a query parameter (query strings end up in server/proxy
-    # logs); required only when the stored file is actually encrypted.
+    # logs). Optional: without it, an encrypted file's content comes back exactly as stored -- the real
+    # ciphertext, not a decrypted copy (see FileService.getContent) -- which is what a plain download gets.
     @router.get("/api/files/{entry_id}/content")
     def getContent(entry_id: str, username: str = Depends(currentUser),
                    symmetricKey: Optional[str] = Header(None, alias=SYMMETRIC_KEY_HEADER)):
@@ -81,11 +92,13 @@ def buildFileRouter(auth: AuthService, files: FileService) -> APIRouter:
             "Cache-Control": "no-store",
         })
 
-    # Encrypting your very first file transparently creates your symmetric key -- there is no separate
-    # "set up encryption" step. Rejected (ValidationError) if the file is already encrypted. Not blocked by
-    # an account hold -- RQ12: "even when placed on hold, encrypting files are still fine."
+    # Encrypting needs no key once the account has one (each file's dataKey is sealed under the account's
+    # stored public key); the key in the body is only needed the very first time, to create the account key
+    # (it is generated client-side and shown to the user once). Rejected (ValidationError) if the file is
+    # already encrypted. Not blocked by an account hold -- RQ12: "even when placed on hold, encrypting files
+    # are still fine."
     @router.post("/api/files/{entry_id}/encrypt")
-    def encryptFile(entry_id: str, body: RotateKeyBody, username: str = Depends(currentUser)):
+    def encryptFile(entry_id: str, body: EncryptFileBody, username: str = Depends(currentUser)):
         files.encryptFile(username, entry_id, body.symmetricKey)
         return {"id": entry_id, "encrypted": True}
 

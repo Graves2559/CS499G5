@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Plus, X, FileText, Download, Folder, FolderPlus, LockKeyhole, MoreHorizontal, Pencil, ChevronRight, ArrowLeft, Star, ArrowUp, ArrowDown, UnlockKeyhole } from "lucide-react";
+import { Plus, X, FileText, Download, Folder, FolderPlus, LockKeyhole, MoreHorizontal, Pencil, ChevronRight, ArrowLeft, Star, ArrowUp, ArrowDown, Trash2, UnlockKeyhole } from "lucide-react";
 import type { FileEntry } from "../types";
 import type { Files } from "../application/useFiles";
 import { FAVORITES_FOLDER, FAVORITES_ID, bytesOf, formatBytes, itemsIn, nameProblem, sortEntries, typeLabel, type SortMetric } from "../domain/files";
@@ -22,6 +22,10 @@ export default function FilesView({ files }: { files: Files }) {
   const [keyError, setKeyError] = useState("");
   const editorDialog = useRef<HTMLDialogElement>(null);
   const keyDialog = useRef<HTMLDialogElement>(null);
+  const [newKey, setNewKey] = useState("");
+  const [newKeySaved, setNewKeySaved] = useState(false);
+  const [newKeyNotice, setNewKeyNotice] = useState("");
+  const newKeyDialog = useRef<HTMLDialogElement>(null);
   const contextMenu = useRef<HTMLDivElement>(null);
   const menuTrigger = useRef<HTMLElement | null>(null);
   const withFavorites = [FAVORITES_FOLDER, ...entries];
@@ -73,33 +77,58 @@ export default function FilesView({ files }: { files: Files }) {
   function modifiedText(entry: FileEntry) {
     return entry.dateModified ? `Modified ${new Date(entry.dateModified).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "";
   }
+  async function remove(entry: FileEntry) {
+    setMenu(null); setNotice("");
+    try { await files.deleteFile(entry); }
+    catch (failure) { setNotice(failure instanceof Error ? failure.message : "Could not delete this file."); }
+  }
+  // Downloading NEVER decrypts: it always gets the file exactly as stored, so an encrypted file downloads as
+  // its real ciphertext (proving it is genuinely encrypted), never a silently-decrypted copy. Use Decrypt
+  // first (which does need the key) to get a usable, decrypted download instead.
   async function download(entry: FileEntry) {
-    setMenu(null);
-    try { saveDownload(await files.contentOf(entry), entry.name); }
+    setMenu(null); setNotice("");
+    try { saveDownload(await files.rawContentOf(entry), entry.name); }
     catch (failure) { setNotice(failure instanceof Error ? failure.message : "Could not download this file."); }
   }
-  // Encrypting never needs the user to type a key at all: the first encryption on the account silently
-  // creates one (generated here, never asked for); only if a key already exists from an earlier session
-  // under a different passphrase does the guess fail, and only then do we fall back to asking. Decrypting
-  // always shows the prompt -- it needs the correct existing key confirmed explicitly every time, even if
-  // one is already cached for the session (pre-filled below purely for convenience, not to skip asking).
+  function showNewKey(key: string) {
+    setNewKey(key); setNewKeySaved(false); setNewKeyNotice("");
+    newKeyDialog.current?.showModal();
+  }
+  async function copyNewKey() {
+    try { await navigator.clipboard.writeText(newKey); setNewKeyNotice("Copied. Save it somewhere safe."); }
+    catch { setNewKeyNotice("Select the key and copy it manually."); }
+  }
+  // Encrypting NEVER asks for the key. The very first encryption creates the account key (generated here)
+  // and shows it to the user once -- it is never stored anywhere else and the user needs it to decrypt.
+  // After that the server seals each file under the account's stored public key, so no secret is involved.
+  // Decrypting always requires typing the key in explicitly -- the prompt starts empty every time, even if a
+  // key is already cached for the session.
   async function startKeyAction(entry: FileEntry, mode: "encrypt" | "decrypt") {
     setMenu(null);
     if (mode === "decrypt") {
-      setKeyValue(files.symmetricKey ?? ""); setKeyError(""); setKeyAction({ entry, mode });
+      setKeyValue(""); setKeyError(""); setKeyAction({ entry, mode });
       keyDialog.current?.showModal();
       return;
     }
     setNotice("");
-    const key = files.symmetricKey ?? generateSymmetricKey();
+    let hasKey = files.hasSymmetricKey;
+    if (hasKey === null) {
+      try { hasKey = await files.checkSymmetricKey(); }
+      catch { setNotice("Could not check your encryption key. Please try again."); return; }
+    }
+    const firstKey = hasKey ? undefined : generateSymmetricKey();
     try {
-      await files.encryptFile(entry, key);
+      await files.encryptFile(entry, firstKey);
+      if (firstKey) showNewKey(firstKey);
     } catch (failure) {
-      // The remembered (or freshly generated) key might be stale/wrong for this file -- fall back to
-      // asking once more rather than failing silently.
-      setKeyValue(""); setKeyError(failure instanceof Error ? failure.message : "Could not encrypt this file.");
-      setKeyAction({ entry, mode });
-      keyDialog.current?.showModal();
+      // One legacy case only: a key from before one-click encryption. Entering it once upgrades the
+      // account server-side, and encrypting never asks again (on any device or session).
+      if (failure instanceof Error && failure.message === "Enter your symmetric key.") {
+        setKeyValue(""); setKeyError(""); setKeyAction({ entry, mode: "encrypt" });
+        keyDialog.current?.showModal();
+        return;
+      }
+      setNotice(failure instanceof Error ? failure.message : "Could not encrypt this file.");
     }
   }
   async function submitKey(event: React.FormEvent<HTMLFormElement>) {
@@ -151,6 +180,7 @@ export default function FilesView({ files }: { files: Files }) {
       {menuEntry.kind === "file" && signedIn && (menuEntry.encrypted
         ? <button role="menuitem" onClick={() => startKeyAction(menuEntry, "decrypt")}><UnlockKeyhole size={16} />Decrypt</button>
         : <button role="menuitem" onClick={() => startKeyAction(menuEntry, "encrypt")}><LockKeyhole size={16} />Encrypt</button>)}
+      {menuEntry.kind === "file" && <button role="menuitem" onClick={() => { void remove(menuEntry); }}><Trash2 size={16} />Delete</button>}
     </div>}
     <dialog ref={editorDialog} className="auth-dialog file-editor" aria-labelledby="file-editor-title" onCancel={() => setError("")}>
       <button className="close-dialog" aria-label="Close file details" onClick={() => editorDialog.current?.close()}><X size={20} /></button>
@@ -159,14 +189,27 @@ export default function FilesView({ files }: { files: Files }) {
     </dialog>
     <dialog ref={keyDialog} className="auth-dialog file-editor" aria-labelledby="file-key-title" onClose={() => { setKeyAction(null); setKeyValue(""); setKeyError(""); }}>
       <button className="close-dialog" aria-label="Close" onClick={() => keyDialog.current?.close()}><X size={20} /></button>
-      <h2 id="file-key-title">{keyAction?.mode === "decrypt" ? "Decrypt this file" : "Encrypt this file"}</h2>
+      <h2 id="file-key-title">{keyAction?.mode === "encrypt" ? "Enter your key once to upgrade" : "Decrypt this file"}</h2>
       <form onSubmit={submitKey}>
         <label htmlFor="file-key-value">Symmetric key</label>
         <input id="file-key-value" type="password" autoComplete="off" value={keyValue} onChange={e => { setKeyValue(e.target.value); setKeyError(""); }} required />
-        {keyAction?.mode === "encrypt" && <p className="muted-copy">A symmetric key already exists for your account from an earlier session -- enter it to encrypt this file too.</p>}
+        {keyAction?.mode === "encrypt" && <p className="muted-copy">Your key was created before one-click encryption. Enter it once to upgrade your account -- encrypting will never ask for it again.</p>}
         {keyError && <p className="upload-error" role="alert">{keyError}</p>}
-        <div className="dialog-actions"><button className="pill" type="button" onClick={() => keyDialog.current?.close()}>Cancel</button><button className="run-button" type="submit">{keyAction?.mode === "decrypt" ? "Decrypt" : "Encrypt"}</button></div>
+        <div className="dialog-actions"><button className="pill" type="button" onClick={() => keyDialog.current?.close()}>Cancel</button><button className="run-button" type="submit">{keyAction?.mode === "encrypt" ? "Encrypt" : "Decrypt"}</button></div>
       </form>
+    </dialog>
+    <dialog ref={newKeyDialog} className="auth-dialog key-dialog" aria-labelledby="new-key-title" onCancel={e => { if (!newKeySaved) e.preventDefault(); }} onClose={() => { setNewKey(""); setNewKeySaved(false); setNewKeyNotice(""); }}>
+      <h2 id="new-key-title">Your symmetric key</h2>
+      <p>Your file is encrypted. This is your account's symmetric key, created just now -- it is never stored on the server and cannot be recovered if lost.</p>
+      <p className="key-warning">Copy and save your key now. You need it to decrypt your files after this session, and it cannot be shown again.</p>
+      <label htmlFor="new-symmetric-key">Symmetric key</label>
+      <div className="key-copy-row">
+        <textarea id="new-symmetric-key" className="key-value" value={newKey} readOnly rows={3} spellCheck={false} />
+        <button className="pill" type="button" onClick={copyNewKey}>Copy key</button>
+      </div>
+      {newKeyNotice && <p className="muted-copy" role="status">{newKeyNotice}</p>}
+      <label className="key-confirmation"><input type="checkbox" checked={newKeySaved} onChange={e => setNewKeySaved(e.target.checked)} />I have copied and saved my key.</label>
+      <div className="dialog-actions"><button className="run-button" type="button" disabled={!newKeySaved} onClick={() => newKeyDialog.current?.close()}>Done</button></div>
     </dialog>
   </section>;
 }

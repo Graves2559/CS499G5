@@ -3,7 +3,7 @@ Schemas.py
 
 Request bodies of the HTTP API (the shape and size limits of what clients send).
 '''
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 from pydantic import BaseModel, Field
 
@@ -51,6 +51,11 @@ class EntryPatch(BaseModel):
     favorite: Optional[bool] = None
 
 
+class ChatBody(BaseModel):
+    title: str = Field(max_length=500)
+    data: Dict[str, Any]  # opaque to the server; ChatService limits its size
+
+
 class EncryptChoiceBody(BaseModel):
     encryptChoice: bool
 
@@ -89,6 +94,11 @@ class RotateKeyBody(BaseModel):
     symmetricKey: str = Field(max_length=500)
 
 
+class EncryptFileBody(BaseModel):
+    # Only needed the very first time (creating the account key) or on a legacy key -- see FileService.
+    symmetricKey: Optional[str] = Field(default=None, max_length=500)
+
+
 class PhoneNumberBody(BaseModel):
     phoneNumber: str = Field(max_length=20)
 
@@ -115,3 +125,15 @@ class ResetSymmetricKeyBody(BaseModel):
     newPassphrase: str = Field(max_length=500)
     securityAnswers: Optional[Dict[str, str]] = None
     phoneCode: Optional[str] = Field(default=None, max_length=10)
+
+
+class ResetKeyWithCurrentBody(BaseModel):
+    confirmationCode: str = Field(max_length=10)
+    currentKey: str = Field(max_length=500)
+    newKey: str = Field(max_length=500)
+
+
+class ResetKeyWithRecoveryBody(BaseModel):
+    confirmationCode: str = Field(max_length=10)
+    recoveryCode: str = Field(max_length=200)
+    newKey: str = Field(max_length=500)

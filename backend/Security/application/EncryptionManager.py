@@ -10,9 +10,9 @@ Security questions live in UserLogin (they gate account recovery, not encryption
 sending the RQ4 confirmation code to the user's bound email, is the caller's job (see
 WI29_Server/application/KeyService.py, which composes this with UserLogin's Accounts port).
 '''
-from typing import Tuple
+from typing import Optional, Tuple
 
-from CommonErrors.Errors import ConflictError, CorruptedDataError, NotFoundError
+from CommonErrors.Errors import ConflictError, CorruptedDataError, NotFoundError, ValidationError
 from Security.application.HelpDesk import HelpDesk
 from Security.application.KeyManager import KeyManager
 from Security.application.Ports import Cypher, KeyRecordRepository, ResetConfirmations
@@ -41,20 +41,29 @@ class EncryptionManager:
 
     # ===================== SECTION 1: encrypting/decrypting content =====================
     # Creates the user's first KeyRecord if they don't have one yet.
-    def ensureKey(self, username: str, passphrase: str) -> KeyRecord:
+    def ensureKey(self, username: str, passphrase: Optional[str]) -> KeyRecord:
         current = self.keyRecords.getCurrent(username)
         if current is None:
+            if not passphrase:
+                raise ValidationError("Enter your symmetric key.")
             current = self.keyManager.generateKeyRecord(username, passphrase)
             self.keyRecords.add(current)
         return current
 
+    # True when encrypting needs no passphrase at all: a key exists and holds a public key (every record
+    # created since sealed encryption; legacy records still need the passphrase even to encrypt).
+    def canEncryptWithoutKey(self, username: str) -> bool:
+        current = self.keyRecords.getCurrent(username)
+        return current is not None and current.publicKey is not None
+
     # Returns an EncryptedFile(keyVersion, ciphertext) -- unpacks just like (keyVersion, ciphertext) too.
-    # keyVersion must be stored alongside the ciphertext so decryptContent knows which KeyRecord wrapped the
-    # dataKey that encrypted it.
-    def encryptContent(self, username: str, passphrase: str, plaintext: bytes) -> EncryptedFile:
+    # keyVersion must be stored alongside the ciphertext so decryptContent knows which KeyRecord to use.
+    # `passphrase` is only needed to create the account's first key, or on a legacy (pre-sealed) record --
+    # otherwise each file's own dataKey is sealed under the stored public key, with no secret involved.
+    def encryptContent(self, username: str, passphrase: Optional[str], plaintext: bytes) -> EncryptedFile:
         keyRecord = self.ensureKey(username, passphrase)
-        dataKey = self.keyManager.unwrapWithPassphrase(keyRecord, passphrase)
-        return EncryptedFile(keyRecord.version, self.keyManager.cypher.encrypt(plaintext, dataKey))
+        self._upgradeIfLegacy(keyRecord, passphrase)
+        return EncryptedFile(keyRecord.version, self.keyManager.encryptContent(keyRecord, plaintext, passphrase))
 
     # Raises CorruptedDataError on a wrong passphrase or tampered/corrupted ciphertext (also raised if
     # keyVersion no longer exists, e.g. after Case 3's wipe).
@@ -62,8 +71,15 @@ class EncryptionManager:
         keyRecord = self.keyRecords.get(username, keyVersion)
         if keyRecord is None:
             raise CorruptedDataError("No key found for this content's key version.")
-        dataKey = self.keyManager.unwrapWithPassphrase(keyRecord, passphrase)
-        return self.keyManager.cypher.decrypt(ciphertext, dataKey)
+        plaintext = self.keyManager.decryptContent(keyRecord, passphrase, ciphertext)
+        self._upgradeIfLegacy(keyRecord, passphrase)  # the passphrase was just proven correct
+        return plaintext
+
+    # A legacy (pre-sealed) record is upgraded in place the moment its passphrase is proven, so encrypting
+    # stops needing the passphrase from then on. New records are already sealed; this is a no-op for them.
+    def _upgradeIfLegacy(self, keyRecord: KeyRecord, passphrase: Optional[str]):
+        if passphrase and self.keyManager.upgradeToSealed(keyRecord, passphrase):
+            self.keyRecords.update(keyRecord)
 
     # ===================== SECTION 2: rotating the symmetric key =====================
     # RQ: every 180 days (NIST), or on demand. Generates a new KeyRecord and retires the old one; existing
@@ -99,10 +115,13 @@ class EncryptionManager:
             raise NotFoundError("No symmetric key exists yet for this user.")
         return keyRecord
 
-    # Case 1: the user still knows their current passphrase.
+    # Case 1: the user still knows their current passphrase. The passphrase is verified BEFORE the one-time
+    # RQ4 code is consumed -- a wrong passphrase must never burn a valid code, or a correct retry right after
+    # would wrongly be told to "request a confirmation code first" even though none was actually reused.
     def changePassphrase(self, username: str, confirmationCode: str, oldPassphrase: str, newPassphrase: str) -> KeyRecord:
-        self._requireConfirmed(username, confirmationCode)
         keyRecord = self._requireCurrentKey(username)
+        self.keyManager.unwrapWithPassphrase(keyRecord, oldPassphrase)  # raises CorruptedDataError if wrong
+        self._requireConfirmed(username, confirmationCode)
         self.helpDesk.changePassphrase(keyRecord, oldPassphrase, newPassphrase)
         self.keyRecords.update(keyRecord)
         return keyRecord
@@ -116,17 +135,33 @@ class EncryptionManager:
         return recoveryCode
 
     # Case 2: the passphrase is lost, but the one-time recovery code is available.
+    # Case 2: the passphrase is lost, but the one-time recovery code is available. Same ordering as Case 1
+    # above -- the recovery code is verified before the RQ4 code is consumed.
     def recoverWithRecoveryCode(self, username: str, confirmationCode: str, recoveryCode: str, newPassphrase: str) -> KeyRecord:
-        self._requireConfirmed(username, confirmationCode)
         keyRecord = self._requireCurrentKey(username)
+        self.keyManager.unwrapWithRecoveryCode(keyRecord, recoveryCode)  # raises CorruptedDataError if wrong
+        self._requireConfirmed(username, confirmationCode)
         self.helpDesk.recoverWithRecoveryCode(keyRecord, recoveryCode, newPassphrase)
         self.keyRecords.update(keyRecord)
         return keyRecord
 
-    # Case 3 (last resort): both the passphrase and the recovery code are lost. The caller MUST have already
-    # deleted every one of this user's encrypted files before calling this -- their old dataKey becomes
-    # permanently unrecoverable the moment this runs, so anything still wrapped under it is unrecoverable
-    # garbage. Returns (the new KeyRecord, the new recovery code to show once).
+    # Case 3 (last resort): both the passphrase and the recovery code are lost. Provisions a brand-new key
+    # for everything encrypted from now on, RETAINING the previous records: every already-encrypted file
+    # stays encrypted under its respective old key (still decryptable if that key is ever remembered), it is
+    # not wiped. Returns (the new KeyRecord, the new recovery code to show once).
+    def provisionNewKey(self, username: str, confirmationCode: str, newPassphrase: str) -> Tuple[KeyRecord, str]:
+        self._requireConfirmed(username, confirmationCode)
+        previous = self.keyRecords.getCurrent(username)
+        newRecord = self.keyManager.generateKeyRecord(username, newPassphrase, previous)
+        recoveryCode = self.helpDesk.generateRecoveryCode(newRecord, newPassphrase)
+        self.keyRecords.add(newRecord)
+        if previous is not None:
+            self.keyRecords.update(previous)
+        return newRecord, recoveryCode
+
+    # Destructive variant (not used by the UI's reset flow -- see provisionNewKey): deletes every previous
+    # KeyRecord, so anything still encrypted under them becomes permanently unrecoverable. The caller MUST
+    # have already deleted every one of this user's encrypted files before calling this.
     def wipeAndReprovision(self, username: str, confirmationCode: str, newPassphrase: str) -> Tuple[KeyRecord, str]:
         self._requireConfirmed(username, confirmationCode)
         self.keyRecords.deleteAll(username)

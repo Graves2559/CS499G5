@@ -25,12 +25,18 @@ export function useFiles(gateway: FilesGateway, signedIn: boolean, reportError: 
   const message = (failure: unknown, fallback: string) => failure instanceof Error ? failure.message : fallback;
 
   // When signed in, the server keeps the file. If saving fails, the local copy is dropped and the error is shown.
+  // An encrypted file stays encrypted when it is replaced: the key held this session is sent along (the server
+  // refuses to overwrite an encrypted file without it, rather than silently storing it unencrypted).
   function saveToServer(id: string, parentId: string, name: string, content: Blob, removeOnFail: boolean) {
     if (!signedIn) return;
-    gateway.putFile(id, parentId, name, content).catch(failure => {
+    gateway.putFile(id, parentId, name, content, keyForEntry(id)).catch(failure => {
       if (removeOnFail) setEntries(current => current.filter(entry => entry.id !== id));
       reportError(message(failure, "Could not save to the server."));
     });
+  }
+
+  function keyForEntry(id: string): string | undefined {
+    return entries.find(entry => entry.id === id)?.encrypted ? symmetricKey ?? undefined : undefined;
   }
 
   function recordTextLocally(parentId: string, value: string, name = parentId === "input" ? "input.txt" : "summary.txt") {
@@ -47,12 +53,15 @@ export function useFiles(gateway: FilesGateway, signedIn: boolean, reportError: 
     hasSymmetricKey,
     symmetricKey,
 
-    storeFile(parentId: string, file: File) {
-      if (entries.some(entry => entry.parentId === parentId && entry.file === file)) return;
+    // Returns the id of the saved entry (the existing one when this very file is already stored there).
+    storeFile(parentId: string, file: File): string {
+      const existing = entries.find(entry => entry.parentId === parentId && entry.file === file);
+      if (existing) return existing.id;
       const id = crypto.randomUUID();
       const name = uniqueName(entries, parentId, file.name);
       setEntries(current => [...current, { id, parentId, name, kind: "file", description: "", file, dateModified: new Date().toISOString() }]);
       saveToServer(id, parentId, name, file, true);
+      return id;
     },
 
     storeText(parentId: string, value: string) {
@@ -91,20 +100,56 @@ export function useFiles(gateway: FilesGateway, signedIn: boolean, reportError: 
       setEntries(current => current.map(item => item.id === entry.id ? { ...item, favorite } : item));
     },
 
-    async contentOf(entry: FileEntry): Promise<Blob> {
+    // Files only -- folders (including Input, Output and Favorites) cannot be deleted.
+    async deleteFile(entry: FileEntry) {
+      if (signedIn) await gateway.deleteFile(entry.id);
+      setEntries(current => current.filter(item => item.id !== entry.id));
+    },
+
+    // An encrypted file is always read back through the server with the key (decoded on the way out, and it
+    // stays encrypted there) -- the copy this page may still hold from before it was encrypted is not used.
+    async contentOf(entry: FileEntry, key = symmetricKey ?? undefined): Promise<Blob> {
+      if (entry.encrypted) {
+        if (!key) throw new Error("Enter your symmetric key to read this file.");
+        return gateway.fileContent(entry.id, key);
+      }
       return entry.file ?? (entry.text !== undefined ? new Blob([entry.text], { type: "text/plain" }) : gateway.fileContent(entry.id));
     },
 
-    // Signed-in only: encryption happens server-side against the file already saved there.
-    async encryptFile(entry: FileEntry, symmetricKey: string) {
+    // The content exactly as stored, with NO decryption -- for an encrypted file this is the real AES-GCM
+    // ciphertext, never the plaintext (even if this session's cached File object was uploaded before it was
+    // encrypted -- that copy is stale plaintext and is deliberately never used here). Downloading always uses
+    // this: the actual file on disk stays genuinely encrypted, whether or not anyone has ever entered the
+    // key this session. Decrypt the file first (which does need the key) for a usable, decrypted download.
+    async rawContentOf(entry: FileEntry): Promise<Blob> {
+      if (entry.encrypted) return gateway.fileContent(entry.id);
+      return entry.file ?? (entry.text !== undefined ? new Blob([entry.text], { type: "text/plain" }) : gateway.fileContent(entry.id));
+    },
+
+    // The key to send along when saving into this entry, if it is encrypted and the key is known this session.
+    keyForEntry,
+
+    // Whether the account has a symmetric key, asked of the server (the cached value can be unknown or stale).
+    async checkSymmetricKey(): Promise<boolean> {
+      const hasKey = await gateway.hasSymmetricKey();
+      setHasSymmetricKey(hasKey);
+      return hasKey;
+    },
+
+    // Signed-in only: encryption happens server-side against the file already saved there, sealed under the
+    // account's stored public key -- no symmetric key needed. Only the very first encryption passes one (it
+    // creates the account key), which is why the button for it must flip to "Reset key".
+    async encryptFile(entry: FileEntry, symmetricKey?: string) {
       await gateway.encryptFile(entry.id, symmetricKey);
       setEntries(current => current.map(item => item.id === entry.id ? { ...item, encrypted: true } : item));
-      setSymmetricKeyState(symmetricKey);
+      setHasSymmetricKey(true);
+      if (symmetricKey) setSymmetricKeyState(symmetricKey);
     },
 
     async decryptFile(entry: FileEntry, symmetricKey: string) {
       await gateway.decryptFile(entry.id, symmetricKey);
       setEntries(current => current.map(item => item.id === entry.id ? { ...item, encrypted: false } : item));
+      setHasSymmetricKey(true);
       setSymmetricKeyState(symmetricKey);
     },
 

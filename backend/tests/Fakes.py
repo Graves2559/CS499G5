@@ -11,6 +11,7 @@ from typing import Dict, List, Optional, Tuple
 from CommonErrors.Errors import ConflictError, NotFoundError
 from Security.domain.KeyRecord import KeyRecord, KeyStatus
 from UserLogin.domain.User import User
+from WI29_Server.domain.Chats import Chat
 from WI29_Server.domain.Files import FileEntry, Folder
 
 
@@ -170,6 +171,9 @@ class FakeFileIndex:
         return any(u == username and e.parentId == parentId and e.name.lower() == name.lower() and e.id != exceptId
                    for (u, _), e in self.rows.items())
 
+    def delete(self, username, entryId):
+        self.rows.pop((username, entryId), None)
+
 
 class FakeContent:
     def __init__(self):
@@ -188,6 +192,23 @@ class FakeContent:
 
     def delete(self, mediaId):
         self.blobs.pop(mediaId, None)
+
+
+class FakeChats:
+    def __init__(self):
+        self.rows: Dict[Tuple[str, str], Chat] = {}
+
+    def list(self, username):
+        return [Chat(c.id, c.title, c.createdAt, c.updatedAt) for (u, _), c in self.rows.items() if u == username]
+
+    def find(self, username, chatId):
+        return self.rows.get((username, chatId))
+
+    def upsert(self, username, chat):
+        self.rows[(username, chat.id)] = chat
+
+    def delete(self, username, chatId):
+        self.rows.pop((username, chatId), None)
 
 
 class FakeKeyRecords:

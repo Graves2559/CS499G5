@@ -46,7 +46,10 @@ class UserManager:
     # RQ1 (strict): does NOT create the account yet -- stores a pending registration and returns the code for
     # the caller to email. The account only actually exists (in `users`) once completeRegistration succeeds;
     # an abandoned or never-verified signup leaves nothing behind once its code expires.
-    def beginRegistration(self, username: str, email: str, password: str) -> str:
+    # `deliver(code)`, when given, sends the code BEFORE anything is saved: if it raises (e.g. the email could
+    # not be sent), nothing is stored, so a failed delivery does not use up the resend cooldown.
+    def beginRegistration(self, username: str, email: str, password: str,
+                          deliver: Optional[Callable[[str], None]] = None) -> str:
         requireValidUsername(username)
         requireValidEmail(email)
         if self.users.findUsername(email) is not None:
@@ -63,6 +66,8 @@ class UserManager:
         user.setEmail(email)
         user.setPasswordHash(*self.hasher.hash(password))
         code = user.requestEmailVerification(email, now=self.clock())
+        if deliver:
+            deliver(code)
         self.users.addPendingRegistration(user)
         return code
 
@@ -85,12 +90,23 @@ class UserManager:
         return user
 
     # Returns (email, code) for a pending registration, so the caller can email a fresh one (e.g. "Resend
-    # code"). Raises ValidationError if there is no such pending registration.
-    def resendRegistrationCode(self, username: str) -> Tuple[str, str]:
+    # code"). Raises ValidationError if there is no such pending registration. As in beginRegistration,
+    # `deliver(email, code)` runs before the new code is saved, and a failed delivery leaves the previous code,
+    # attempts and cooldown exactly as they were.
+    def resendRegistrationCode(self, username: str,
+                               deliver: Optional[Callable[[str, str], None]] = None) -> Tuple[str, str]:
         user = self.users.getPendingRegistration(username.strip())
         if user is None:
             raise ValidationError("No pending registration for that account.")
+        before = user.getPendingVerification()
         code = user.requestEmailVerification(user.getEmail(), now=self.clock())
+        if deliver:
+            try:
+                deliver(user.getEmail(), code)
+            except Exception:
+                if before is not None:
+                    user.loadPendingVerification(*before)
+                raise
         self.users.syncPendingRegistration(user)
         return user.getEmail(), code
 

@@ -21,7 +21,9 @@ account hold (all need the session cookie):
     POST  /api/security/recovery-code        {passphrase}        generates a one-time recovery code (not RQ4-gated)
     POST  /api/security/reset/recover        {confirmationCode, recoveryCode, newPassphrase}                     (Case 2)
     POST  /api/security/key/reset            {confirmationCode, newPassphrase, securityAnswers?, phoneCode?}
-                                              RQ4/RQ5/RQ6: the only UI-exposed way to reset the symmetric key
+                                              Case 3 (identity-gated): new key; old files stay under their old key
+    POST  /api/security/key/reset/current    {confirmationCode, currentKey, newKey}   Case 1: rotates all files
+    POST  /api/security/key/reset/recovery   {confirmationCode, recoveryCode, newKey} Case 2: rotates all files
     POST  /api/account/hold                  places the account on (half) hold
     POST  /api/account/hold/lift             {confirmationCode, securityAnswers?, phoneCode?}   RQ5
     POST  /api/files/rotate-key              {symmetricKey}      re-encrypts every file under a fresh dataKey
@@ -37,8 +39,8 @@ from WI29_Server.application.KeyService import KeyService
 from WI29_Server.application.Ports import SmsSender
 from WI29_Server.interface.Schemas import (
     ChangePassphraseBody, CreateKeyBody, EncryptChoiceBody, GenerateRecoveryCodeBody, LiftHoldBody,
-    PhoneCodeBody, PhoneNumberBody, RecoverWithCodeBody, ResetSecurityQuestionsBody, ResetSymmetricKeyBody,
-    RotateKeyBody, SecurityQuestionsBody,
+    PhoneCodeBody, PhoneNumberBody, RecoverWithCodeBody, ResetKeyWithCurrentBody, ResetKeyWithRecoveryBody,
+    ResetSecurityQuestionsBody, ResetSymmetricKeyBody, RotateKeyBody, SecurityQuestionsBody,
 )
 from WI29_Server.interface.Session import makeCurrentUser
 
@@ -144,14 +146,35 @@ def buildKeyRouter(auth: AuthService, keys: KeyService, files: FileService, sms:
                                      body.newPassphrase)
         return {"ok": True}
 
-    # RQ4/RQ5/RQ6: the only UI-exposed way to reset the symmetric key -- no old key or recovery code needed,
-    # just the bound-email code plus identity proof (security questions, falling back to phone). Always
-    # wipes and reprovisions (every previously encrypted file becomes permanently unrecoverable). Rejected
-    # if the account is on hold (RQ12) -- lift the hold first.
+    # RQ4/RQ5/RQ6: the identity-gated reset -- Case 3, when neither the current key nor the recovery code is
+    # known. The new key applies to everything encrypted from now on; files already encrypted STAY encrypted
+    # under their respective old key. Rejected if the account is on hold (RQ12) -- lift the hold first.
     @router.post("/api/security/key/reset")
     def resetSymmetricKey(body: ResetSymmetricKeyBody, username: str = Depends(currentUser)):
         recoveryCode = keys.resetSymmetricKey(currentAccount(username), body.confirmationCode,
                                               body.newPassphrase, body.securityAnswers, body.phoneCode)
+        return {"recoveryCode": recoveryCode}
+
+    def requireNotOnHold(username: str):
+        account = currentAccount(username)
+        if account.isOnHold():
+            raise UnauthorizedError("This account is on hold. Lift the hold before resetting your symmetric key.")
+        return account
+
+    # Case 1: the current symmetric key IS known. Confirms it (plus RQ4's email code), then every encrypted
+    # file is decrypted and re-encrypted under the new key. Returns the new one-time recovery (master) code.
+    @router.post("/api/security/key/reset/current")
+    def resetKeyWithCurrentKey(body: ResetKeyWithCurrentBody, username: str = Depends(currentUser)):
+        requireNotOnHold(username)
+        recoveryCode = files.resetKeyWithCurrentKey(username, body.confirmationCode, body.currentKey, body.newKey)
+        return {"recoveryCode": recoveryCode}
+
+    # Case 2: the current key is lost but the one-time recovery (master) code is known. Same rotation as
+    # Case 1; the used-up recovery code is replaced by the returned new one.
+    @router.post("/api/security/key/reset/recovery")
+    def resetKeyWithRecoveryCode(body: ResetKeyWithRecoveryBody, username: str = Depends(currentUser)):
+        requireNotOnHold(username)
+        recoveryCode = files.resetKeyWithRecoveryCode(username, body.confirmationCode, body.recoveryCode, body.newKey)
         return {"recoveryCode": recoveryCode}
 
     # RQ12: places the account on (half) hold -- no identity gate, the user does this to themselves.

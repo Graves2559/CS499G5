@@ -7,15 +7,16 @@ Composes UserLogin's Accounts port (security questions, phone, hold state) with 
 
 RQ4/RQ5/RQ6: resetting the symmetric key, lifting an account hold, and resetting security questions all share
 the same identity gate -- a confirmation code sent to the bound email, PLUS proof of identity via security
-questions (falling back to a phone verification code if they are forgotten or locked out). Resetting the
-symmetric key no longer asks for the old key or a recovery code at all (see resetSymmetricKey): knowing a
-secret is a weaker guarantee than this combined gate, and this way there is no dead end just because the key
-itself was forgotten -- only if identity cannot be proven at all is nothing possible ("you are done").
+questions (falling back to a phone verification code if they are forgotten or locked out).
+
+Resetting the symmetric key follows the 3 cases:
+    Case 1 -- the current key is known:          FileService.resetKeyWithCurrentKey (rotates every file).
+    Case 2 -- the recovery (master) code is known: FileService.resetKeyWithRecoveryCode (rotates every file).
+    Case 3 -- neither is known:                  resetSymmetricKey here (identity-gated); already-encrypted
+                                                 files stay encrypted under their respective old key.
 
 generateRecoveryCode is NOT gated this way: it only adds a backup envelope while the passphrase is still
-known, it does not reset anything. changePassphrase/recoverWithRecoveryCode (Cases 1/2, knowledge-of-secret
-based) remain available at the application layer for callers that still want them, but are no longer the
-primary (or UI-exposed) way to reset -- resetSymmetricKey is.
+known, it does not reset anything.
 '''
 from typing import List, Optional
 
@@ -95,17 +96,19 @@ class KeyService:
         self.vault.confirmReset(user.getUsername(), confirmationCode)
         self.accounts.setupSecurityQuestions(user, newQuestionAnswers)
 
-    # RQ4/RQ5/RQ6: the only way to reset the symmetric key -- no longer asks for the old key or a recovery
-    # code (see the module docstring). Always wipes and reprovisions (same irreversible effect as the old
-    # Case 3): every previously encrypted file becomes permanently unrecoverable, which is why the frontend
-    # must warn 3 times before calling this. Raises UnauthorizedError if the account is on hold (RQ12) --
-    # lift the hold first.
+    # RQ4/RQ5/RQ6 -- Case 3 of the reset routes (the passphrase AND the recovery code are both lost): the
+    # identity-gated way to reset the symmetric key. Provisions a brand-new key for everything encrypted from
+    # now on; every already-encrypted file STAYS encrypted under its respective old key (not wiped -- still
+    # decryptable if that key is ever remembered), which the frontend still warns about 3 times. Raises
+    # UnauthorizedError if the account is on hold (RQ12) -- lift the hold first. For Cases 1 and 2 (the
+    # current key or the recovery code IS known), see FileService.resetKeyWithCurrentKey /
+    # resetKeyWithRecoveryCode, which also rotate every encrypted file onto the new key.
     def resetSymmetricKey(self, user: Account, confirmationCode: str, newPassphrase: str,
                           securityAnswers: Optional[dict] = None, phoneCode: Optional[str] = None) -> str:
         if user.isOnHold():
             raise UnauthorizedError("This account is on hold. Lift the hold before resetting your symmetric key.")
         self.accounts.verifyIdentity(user, securityAnswers, phoneCode)
-        _, recoveryCode = self.vault.wipeAndReprovision(user.getUsername(), confirmationCode, newPassphrase)
+        _, recoveryCode = self.vault.provisionNewKey(user.getUsername(), confirmationCode, newPassphrase)
         return recoveryCode
 
     # ===== Lower-level, knowledge-of-secret based routes: kept for callers that still want them, but no

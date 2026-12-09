@@ -19,6 +19,7 @@ from starlette.types import Scope
 from AI.interface.AIRoutes import buildAIRouter
 from WI29_Server.Container import Container, buildContainer
 from WI29_Server.interface.AuthRoutes import buildAuthRouter
+from WI29_Server.interface.ChatRoutes import buildChatRouter
 from WI29_Server.interface.ErrorHandlers import registerErrorHandlers
 from WI29_Server.interface.FileRoutes import buildFileRouter
 from WI29_Server.interface.KeyRoutes import buildKeyRouter
@@ -73,6 +74,7 @@ class HttpAPI(FastAPI):
         c = self.container
         self.include_router(buildAuthRouter(c.auth, c.settings.sessionSeconds))
         self.include_router(buildFileRouter(c.auth, c.files))
+        self.include_router(buildChatRouter(c.auth, c.chats))
         self.include_router(buildKeyRouter(c.auth, c.keys, c.files, c.smsSender))
         self.include_router(buildAIRouter(c.models, c.aiWorkflow, c.auth, c.files))
 

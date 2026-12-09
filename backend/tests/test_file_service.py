@@ -210,3 +210,32 @@ def test_get_content_of_unknown_or_missing_content(service, parts):
 def test_update_unknown_item(service):
     with pytest.raises(NotFoundError, match="Item not found"):
         service.updateEntry(ALICE, "nope", "x", None)
+
+
+def test_deleting_a_file_removes_it_and_its_content(service, parts):
+    folders, files, content = parts
+    service.putFile(ALICE, "doc1", "input", "a.png", "", PNG)
+    mediaId = files.find(ALICE, "doc1").mediaId
+
+    service.deleteFile(ALICE, "doc1")
+
+    assert files.find(ALICE, "doc1") is None
+    assert mediaId not in content.blobs
+    with pytest.raises(NotFoundError):
+        service.deleteFile(ALICE, "doc1")  # deleting twice: the file is gone
+
+
+def test_folders_cannot_be_deleted(service):
+    service.createFolder(ALICE, "f1", None, "Trips", "")
+    for folderId in ("input", "output", "f1"):
+        with pytest.raises(NotFoundError):
+            service.deleteFile(ALICE, folderId)
+    assert sorted(names(service)) == ["Input", "Output", "Trips"]
+
+
+def test_deleting_a_file_does_not_touch_another_users_file(service, parts):
+    folders, files, content = parts
+    service.putFile(ALICE, "doc1", "input", "a.png", "", PNG)
+    service.putFile(BOB, "doc1", "input", "a.png", "", PNG)
+    service.deleteFile(ALICE, "doc1")
+    assert files.find(BOB, "doc1") is not None

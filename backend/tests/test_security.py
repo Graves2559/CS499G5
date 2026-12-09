@@ -14,7 +14,7 @@ from Security.application.EncryptionManager import EncryptionManager
 from Security.application.HelpDesk import HelpDesk
 from Security.application.KeyManager import KeyManager
 from Security.domain.EncryptedFile import EncryptedFile
-from Security.domain.KeyRecord import KeyStatus
+from Security.domain.KeyRecord import KeyRecord, KeyStatus
 from Security.infrastructure.Cypher import Cypher
 from Security.infrastructure.InMemoryResetConfirmations import InMemoryResetConfirmations
 
@@ -216,6 +216,19 @@ def test_case1_change_passphrase_keeps_content_decryptable(manager):
         manager.decryptContent(ALICE, PASSPHRASE, keyVersion, ciphertext)  # old passphrase no longer works
 
 
+# A wrong current passphrase must not burn the one-time RQ4 code -- otherwise a user who mistypes it once
+# would then be wrongly told to "request a confirmation code first" on an immediate, correct retry.
+def test_case1_a_wrong_current_passphrase_does_not_consume_the_confirmation_code(manager):
+    manager.encryptContent(ALICE, PASSPHRASE, b"content")
+    code = confirm(manager)
+    with pytest.raises(CorruptedDataError):
+        manager.changePassphrase(ALICE, code, "wrong current passphrase", OTHER_PASSPHRASE)
+    # Retrying with the SAME code and the correct passphrase still works -- the code was never spent.
+    manager.changePassphrase(ALICE, code, PASSPHRASE, OTHER_PASSPHRASE)
+    keyVersion, ciphertext = manager.encryptContent(ALICE, OTHER_PASSPHRASE, b"after reset")
+    assert manager.decryptContent(ALICE, OTHER_PASSPHRASE, keyVersion, ciphertext) == b"after reset"
+
+
 # ---- Case 1.B: recovery code set-up (not RQ4-gated: nothing is reset yet) ----------------------------------------
 
 def test_generate_recovery_code_does_not_require_confirmation(manager):
@@ -238,6 +251,18 @@ def test_case2_recover_with_recovery_code_keeps_content_decryptable_and_is_one_t
     code2 = confirm(manager)
     with pytest.raises(CorruptedDataError, match="No recovery code"):
         manager.recoverWithRecoveryCode(ALICE, code2, recoveryCode, "yet another passphrase")
+
+
+# Same guarantee as Case 1: a wrong recovery code must not consume the RQ4 confirmation code either.
+def test_case2_a_wrong_recovery_code_does_not_consume_the_confirmation_code(manager):
+    manager.encryptContent(ALICE, PASSPHRASE, b"content")
+    recoveryCode = manager.generateRecoveryCode(ALICE, PASSPHRASE)
+    code = confirm(manager)
+    with pytest.raises(CorruptedDataError):
+        manager.recoverWithRecoveryCode(ALICE, code, "wrong recovery code", OTHER_PASSPHRASE)
+    manager.recoverWithRecoveryCode(ALICE, code, recoveryCode, OTHER_PASSPHRASE)  # same code still works
+    keyVersion, ciphertext = manager.encryptContent(ALICE, OTHER_PASSPHRASE, b"after recovery")
+    assert manager.decryptContent(ALICE, OTHER_PASSPHRASE, keyVersion, ciphertext) == b"after recovery"
 
 
 # ---- Case 3: wipe and reprovision (last resort) --------------------------------------------------------------------
@@ -271,3 +296,59 @@ def test_reset_on_a_user_with_no_key_yet_raises_not_found(manager):
     code = confirm(manager)
     with pytest.raises(NotFoundError):
         manager.changePassphrase(ALICE, code, PASSPHRASE, OTHER_PASSPHRASE)
+
+
+# ---- Sealed encryption: no passphrase needed once a key exists, and legacy keys upgrade in place ------------------
+
+def test_encrypting_needs_no_passphrase_once_a_key_exists(manager):
+    manager.createKey(ALICE, PASSPHRASE)
+    keyVersion, ciphertext = manager.encryptContent(ALICE, None, b"sealed without a secret")
+    assert manager.canEncryptWithoutKey(ALICE)
+    assert manager.decryptContent(ALICE, PASSPHRASE, keyVersion, ciphertext) == b"sealed without a secret"
+    with pytest.raises(CorruptedDataError):
+        manager.decryptContent(ALICE, OTHER_PASSPHRASE, keyVersion, ciphertext)
+
+
+def test_encrypting_without_a_passphrase_and_without_a_key_is_rejected(manager):
+    with pytest.raises(ValidationError, match="Enter your symmetric key"):
+        manager.encryptContent(ALICE, None, b"content")
+    assert not manager.canEncryptWithoutKey(ALICE)
+
+
+def _makeLegacyRecord(manager, username, passphrase):
+    '''A record exactly as the pre-sealed code stored it: the account dataKey wrapped directly, no publicKey.'''
+    dataKey = manager.keyManager.cypher.generateDataKey()
+    salt, encryptedKey = manager.keyManager.wrapDataKey(passphrase, dataKey)
+    record = KeyRecord(1, salt, encryptedKey, username=username)
+    manager.keyRecords.add(record)
+    return dataKey
+
+
+def test_a_legacy_key_upgrades_to_sealed_the_moment_its_passphrase_is_proven(manager):
+    dataKey = _makeLegacyRecord(manager, ALICE, PASSPHRASE)
+    legacyCiphertext = manager.keyManager.cypher.encrypt(b"old file", dataKey)  # stored pre-upgrade
+    assert not manager.canEncryptWithoutKey(ALICE)
+
+    # Decrypting (passphrase proven) upgrades the record in place...
+    assert manager.decryptContent(ALICE, PASSPHRASE, 1, legacyCiphertext) == b"old file"
+    assert manager.canEncryptWithoutKey(ALICE)
+
+    # ...so new encryptions need no passphrase, while old AND new content keep decrypting with the same key.
+    keyVersion, sealed = manager.encryptContent(ALICE, None, b"new file")
+    assert manager.decryptContent(ALICE, PASSPHRASE, keyVersion, sealed) == b"new file"
+    assert manager.decryptContent(ALICE, PASSPHRASE, 1, legacyCiphertext) == b"old file"
+
+
+def test_a_legacy_key_also_upgrades_when_the_passphrase_is_given_while_encrypting(manager):
+    _makeLegacyRecord(manager, ALICE, PASSPHRASE)
+    keyVersion, ciphertext = manager.encryptContent(ALICE, PASSPHRASE, b"content")
+    assert manager.canEncryptWithoutKey(ALICE)
+    assert manager.decryptContent(ALICE, PASSPHRASE, keyVersion, ciphertext) == b"content"
+
+
+def test_a_wrong_passphrase_never_upgrades_a_legacy_key(manager):
+    dataKey = _makeLegacyRecord(manager, ALICE, PASSPHRASE)
+    legacyCiphertext = manager.keyManager.cypher.encrypt(b"old file", dataKey)
+    with pytest.raises(CorruptedDataError):
+        manager.decryptContent(ALICE, OTHER_PASSPHRASE, 1, legacyCiphertext)
+    assert not manager.canEncryptWithoutKey(ALICE)

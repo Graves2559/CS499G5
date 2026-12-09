@@ -52,17 +52,17 @@ class AuthService:
         return self._startSession(user.getUsername())
 
     # Creates a PENDING registration and emails a verification code (RQ1 strict reading: nothing is created
-    # in `users` until completeRegistration succeeds). Does NOT sign in yet.
+    # in `users` until completeRegistration succeeds). Does NOT sign in yet. The email goes out before the
+    # pending registration is saved, so if sending fails the user can simply try again straight away.
     def register(self, username: str, email: str, password: str) -> None:
         username, email = username.strip(), email.strip()
         if self.registerLimiter.blocked("register"):
             raise TooManyRequestsError("Too many accounts created recently. Try again in a minute.")
         # Validates (and raises) before recording against the limiter, so a malformed/conflicting attempt
         # does not use up the quota -- only an attempt that actually creates a pending registration does.
-        code = self.accounts.beginRegistration(username, email, password)
+        self.accounts.beginRegistration(username, email, password,
+                                        deliver=lambda code: self._sendVerificationCode(email, code))
         self.registerLimiter.record("register")
-        self.emailSender.send(email, "Your verification code",
-                              f"Your verification code is {code}. It expires in 10 minutes.")
 
     # Confirms the code from register() and signs in -- this is the moment the account actually starts
     # existing. Raises ValidationError on a wrong/expired code, or no such pending registration.
@@ -73,7 +73,9 @@ class AuthService:
     # Sends a fresh code to the same pending registration (e.g. "Resend code"). RQ7's 60s cooldown /
     # 10-per-24h lockout (enforced inside requestEmailVerification) is what actually throttles this.
     def resendVerificationCode(self, username: str):
-        email, code = self.accounts.resendRegistrationCode(username.strip())
+        self.accounts.resendRegistrationCode(username.strip(), deliver=self._sendVerificationCode)
+
+    def _sendVerificationCode(self, email: str, code: str):
         self.emailSender.send(email, "Your verification code",
                               f"Your verification code is {code}. It expires in 10 minutes.")
 

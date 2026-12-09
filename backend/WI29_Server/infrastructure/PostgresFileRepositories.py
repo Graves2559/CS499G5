@@ -139,3 +139,7 @@ class PostgresFileIndex(_Postgres):
 
     def nameTaken(self, username: str, parentId: Optional[str], name: str, exceptId: Optional[str]) -> bool:
         return self._nameTaken("index_entries", "entry_id", username, parentId, name, exceptId)
+
+    def delete(self, username: str, entryId: str) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM index_entries WHERE username = %s AND entry_id = %s", (username, entryId))

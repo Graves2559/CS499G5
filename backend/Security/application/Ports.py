@@ -4,7 +4,7 @@ Ports.py
 The interfaces the Security use cases depend on. Infrastructure (the actual cipher, the database) implements
 them; the application layer never imports an implementation.
 '''
-from typing import List, Optional, Protocol
+from typing import List, Optional, Protocol, Tuple
 
 from Security.domain.KeyRecord import KeyRecord
 
@@ -28,6 +28,19 @@ class Cypher(Protocol):
 
     # Same KDF, reused to hash security-question answers (and anything else that needs a slow, salted hash).
     def hashSecret(self, secret: str, salt: bytes) -> bytes: ...
+
+    # A fresh asymmetric keypair as (privateKey, publicKey) raw bytes. sealFor encrypts small plaintext
+    # (a dataKey) so that ONLY the matching private key can open it -- encrypting needs no secret at all.
+    # openWith raises CommonErrors.Errors.CorruptedDataError on the wrong private key or tampered data.
+    def generateKeyPair(self) -> Tuple[bytes, bytes]: ...
+
+    def sealFor(self, publicKey: bytes, plaintext: bytes) -> bytes: ...
+
+    def openWith(self, privateKey: bytes, sealed: bytes) -> bytes: ...
+
+    # The public half for an existing raw private key -- used to upgrade a legacy record (whose dataKey
+    # doubles as the private key) to sealed encryption once the passphrase has been proven.
+    def derivePublicKey(self, privateKey: bytes) -> bytes: ...
 
 
 class KeyRecordRepository(Protocol):

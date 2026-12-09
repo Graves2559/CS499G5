@@ -53,6 +53,7 @@ def buildAIRouter(
         username: str,
         ocr_model_id: str | None,
         llm_model_id: str | None,
+        symmetric_key: str | None,
     ) -> AIResultResponse:
         output_data = output_file.getData()
         if not isinstance(output_data, str):
@@ -65,6 +66,7 @@ def buildAIRouter(
             output_name,
             f"Output from {operation.value}.",
             output_data.encode("utf-8"),
+            symmetric_key,
         )
         return AIResultResponse(
             entry_id=output_file.getEntryID(),
@@ -83,9 +85,12 @@ def buildAIRouter(
         output_name: str = Form(...),
         ocr_model_id: str | None = Form(None),
         llm_model_id: str | None = Form(None),
+        # Only needed when the output file is already encrypted: the new output is then saved encrypted too.
+        symmetric_key: str | None = Form(None),
         upload: UploadFile = UploadFileDependency(...),
         username: str = Depends(current_user),
     ) -> AIResultResponse:
+        files.requireReplaceable(username, output_entry_id, symmetric_key)  # before the slow AI work
         content = upload.file.read()
         content_type = detectContentType(content)
         if content_type is None:
@@ -110,7 +115,8 @@ def buildAIRouter(
                 output_entry_id,
                 llm_model_id,
             )
-            return save_output(output_file, output_parent_id, output_name, operation, username, None, llm_model_id)
+            return save_output(output_file, output_parent_id, output_name, operation, username, None, llm_model_id,
+                               symmetric_key)
 
         if content_type in ("image/png", "image/jpeg"):
             if operation is AIOperation.LLM:
@@ -138,6 +144,7 @@ def buildAIRouter(
                 username,
                 ocr_model_id,
                 llm_model_id,
+                symmetric_key,
             )
 
         if content_type == "application/pdf":
@@ -206,6 +213,7 @@ def buildAIRouter(
                 username,
                 ocr_model_id if used_ocr else None,
                 llm_model_id if operation is not AIOperation.OCR else None,
+                symmetric_key,
             )
 
         raise ValidationError("Unsupported upload type.")

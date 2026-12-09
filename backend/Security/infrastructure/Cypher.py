@@ -8,7 +8,11 @@ import os
 
 from argon2.low_level import Type, hash_secret_raw
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from CommonErrors.Errors import CorruptedDataError
 
@@ -63,4 +67,48 @@ class Cypher:
             parallelism=_ARGON2_PARALLELISM,
             hash_len=KEY_SIZE,
             type=Type.ID,  # Argon2id
+        )
+
+    # ===================== Asymmetric sealing (X25519 + HKDF + AES-GCM) =====================
+    # Lets anyone holding only the PUBLIC key encrypt something that only the private key can open -- this is
+    # what makes encrypting a file possible without the user's symmetric key being known (the public key is
+    # stored server-side in plaintext; the private key only ever exists wrapped under the symmetric key).
+
+    def generateKeyPair(self) -> tuple:
+        privateKey = X25519PrivateKey.generate()
+        privateBytes = privateKey.private_bytes(
+            serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption(),
+        )
+        publicBytes = privateKey.public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+        )
+        return privateBytes, publicBytes
+
+    # Ephemeral-static Diffie-Hellman: a fresh ephemeral keypair per seal, so two seals of the same plaintext
+    # never look alike. Output: ephemeral public key (32 bytes) + AES-GCM blob.
+    def sealFor(self, publicKey: bytes, plaintext: bytes) -> bytes:
+        ephemeral = X25519PrivateKey.generate()
+        kek = self._sealKey(ephemeral.exchange(X25519PublicKey.from_public_bytes(publicKey)))
+        ephemeralPublic = ephemeral.public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+        )
+        return ephemeralPublic + self.encrypt(plaintext, kek)
+
+    # Raises CorruptedDataError on the wrong private key or tampered/corrupted data (AES-GCM tag check).
+    def openWith(self, privateKey: bytes, sealed: bytes) -> bytes:
+        ephemeralPublic, body = sealed[:KEY_SIZE], sealed[KEY_SIZE:]
+        try:
+            shared = X25519PrivateKey.from_private_bytes(privateKey).exchange(
+                X25519PublicKey.from_public_bytes(ephemeralPublic))
+        except ValueError:
+            raise CorruptedDataError("Wrong passphrase/key, or the data was tampered with.")
+        return self.decrypt(body, self._sealKey(shared))
+
+    @staticmethod
+    def _sealKey(sharedSecret: bytes) -> bytes:
+        return HKDF(algorithm=SHA256(), length=KEY_SIZE, salt=None, info=b"WI29 dataKey seal").derive(sharedSecret)
+
+    def derivePublicKey(self, privateKey: bytes) -> bytes:
+        return X25519PrivateKey.from_private_bytes(privateKey).public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw,
         )

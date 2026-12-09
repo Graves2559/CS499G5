@@ -131,8 +131,13 @@ function IdentityStep({ security, method, setMethod, answers, setAnswers, phoneC
 function EncryptionControls({ files, security }: { files: Files; security: Security }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [mode, setMode] = useState<"create" | "email" | "identity" | "warning" | "key" | null>(null);
+  const [mode, setMode] = useState<"create" | "method" | "email" | "secret" | "identity" | "warning" | "key" | null>(null);
+  // Which of the 3 reset cases is being used: the current key is known, the recovery (master) code is
+  // known, or neither (identity-gated; old files stay encrypted under their old key).
+  const [resetCase, setResetCase] = useState<"current" | "recovery" | "neither">("current");
+  const [secretValue, setSecretValue] = useState("");
   const [displayKey, setDisplayKey] = useState("");
+  const [displayRecoveryCode, setDisplayRecoveryCode] = useState("");
   const [emailCode, setEmailCode] = useState("");
   const [emailRequested, setEmailRequested] = useState(false);
   const [identityMethod, setIdentityMethod] = useState<"questions" | "phone">("questions");
@@ -155,7 +160,10 @@ function EncryptionControls({ files, security }: { files: Files; security: Secur
   }, [mode, warning]);
 
   function clearDialog() {
+    setResetCase("current");
+    setSecretValue("");
     setDisplayKey("");
+    setDisplayRecoveryCode("");
     setEmailCode("");
     setEmailRequested(false);
     setIdentityMethod("questions");
@@ -184,6 +192,7 @@ function EncryptionControls({ files, security }: { files: Files; security: Secur
     try {
       await files.createSymmetricKey(key);
       setDisplayKey(key);
+      setDisplayRecoveryCode("");
       setSavedKey(false);
       goTo("key");
     } catch (failure) {
@@ -194,16 +203,45 @@ function EncryptionControls({ files, security }: { files: Files; security: Secur
   }
 
   function startReset() {
+    setResetCase("current"); setSecretValue("");
     setEmailCode(""); setEmailRequested(false);
     setIdentityMethod("questions"); setAnswers({}); setPhoneCode(""); setPhoneCodeRequested(false);
     setWarning(1); setAcknowledged(false); setConfirmText("");
+    goTo("method");
+  }
+
+  function submitMethod(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     goTo("email");
   }
 
   function submitEmail(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!emailCode.trim()) { setError("Enter the code from your bound email."); return; }
-    goTo("identity");
+    goTo(resetCase === "neither" ? "identity" : "secret");
+  }
+
+  // Cases 1 and 2: the current key (or the master recovery code) is known -- every encrypted file is
+  // decrypted and re-encrypted under the brand-new key, so nothing is ever locked away.
+  async function submitSecret(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!secretValue.trim()) { setError(resetCase === "current" ? "Enter your current symmetric key." : "Enter your master recovery code."); return; }
+    setBusy(true); setError("");
+    const key = generateSymmetricKey();
+    try {
+      const newRecoveryCode = resetCase === "current"
+        ? await security.resetKeyWithCurrentKey(emailCode, secretValue.trim(), key)
+        : await security.resetKeyWithRecoveryCode(emailCode, secretValue.trim(), key);
+      files.rememberSymmetricKey(key);
+      setDisplayKey(key);
+      setDisplayRecoveryCode(newRecoveryCode);
+      setSavedKey(false);
+      goTo("key");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not reset your key.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   function submitIdentity(event: React.FormEvent<HTMLFormElement>) {
@@ -219,11 +257,12 @@ function EncryptionControls({ files, security }: { files: Files; security: Secur
     setBusy(true); setError("");
     const key = generateSymmetricKey();
     try {
-      await security.resetSymmetricKey(emailCode, key,
+      const newRecoveryCode = await security.resetSymmetricKey(emailCode, key,
         identityMethod === "questions" ? answers : undefined,
         identityMethod === "phone" ? phoneCode : undefined);
       files.rememberSymmetricKey(key);
       setDisplayKey(key);
+      setDisplayRecoveryCode(newRecoveryCode);
       setSavedKey(false);
       goTo("key");
     } catch (failure) {
@@ -247,7 +286,9 @@ function EncryptionControls({ files, security }: { files: Files; security: Secur
 
   const onHold = !!security.identity?.onHold;
   const title = mode === "create" ? "Create your symmetric key"
+    : mode === "method" ? "Reset symmetric key"
     : mode === "email" ? "Confirm through your email"
+    : mode === "secret" ? (resetCase === "current" ? "Enter your current key" : "Enter your master recovery code")
     : mode === "identity" ? "Confirm your identity"
     : mode === "warning" ? `Reset symmetric key: warning ${warning} of 3`
     : "Your symmetric key";
@@ -258,7 +299,7 @@ function EncryptionControls({ files, security }: { files: Files; security: Secur
       {files.hasSymmetricKey === true && !onHold && <button className="pill" type="button" onClick={startReset}><RotateCcw size={15} />Reset key</button>}
       {files.hasSymmetricKey === true && onHold && <span className="encryption-hint">Your account is on hold -- lift it before resetting your key.</span>}
     </div>
-    <p className="encryption-hint">Once created, encrypting or decrypting a file is a single click for the rest of this session -- no key to type in each time. Resetting no longer needs your old key either: it proves your identity with your security questions (or phone) instead.</p>
+    <p className="encryption-hint">Once created, encrypting or decrypting a file is a single click for the rest of this session -- no key to type in each time. Resetting offers 3 routes: with your current key or your master recovery code, every encrypted file is moved onto the new key; knowing neither, identity is proven with your security questions (or phone) and files encrypted so far stay locked under the old key.</p>
     <dialog ref={dialog} className="auth-dialog key-dialog" aria-labelledby="key-dialog-title" onClose={clearDialog}>
       <button className="close-dialog" type="button" aria-label="Close key dialog" onClick={() => dialog.current?.close()}><X size={20} /></button>
       <h2 ref={heading} tabIndex={-1} id="key-dialog-title">{title}</h2>
@@ -266,6 +307,15 @@ function EncryptionControls({ files, security }: { files: Files; security: Secur
         <p>Your symmetric key will be generated for you and shown once -- it is never stored on the server and cannot be recovered if lost.</p>
         <div className="dialog-actions"><button className="pill" type="button" onClick={() => dialog.current?.close()}>Cancel</button><button className="run-button" type="button" disabled={busy} onClick={createKey}>{busy ? "Creating..." : "Create key"}</button></div>
       </>}
+      {mode === "method" && <form onSubmit={submitMethod}>
+        <p>How do you want to reset your key?</p>
+        <div className="reset-case-options" role="radiogroup" aria-label="Reset method">
+          <label className="key-confirmation"><input type="radio" name="reset-case" checked={resetCase === "current"} onChange={() => setResetCase("current")} />I know my current symmetric key -- move every encrypted file onto the new key.</label>
+          <label className="key-confirmation"><input type="radio" name="reset-case" checked={resetCase === "recovery"} onChange={() => setResetCase("recovery")} />I have my one-time master recovery code -- move every encrypted file onto the new key.</label>
+          <label className="key-confirmation"><input type="radio" name="reset-case" checked={resetCase === "neither"} onChange={() => setResetCase("neither")} />I know neither -- give me a new key; files encrypted so far stay locked under the old key.</label>
+        </div>
+        <div className="dialog-actions"><button className="pill" type="button" onClick={() => dialog.current?.close()}>Cancel</button><button className="run-button" type="submit">Continue</button></div>
+      </form>}
       {mode === "email" && <form onSubmit={submitEmail}>
         <p>Approve this reset using your account's bound email. You cannot use a different email for this step.</p>
         {!emailRequested ? <button className="run-button" type="button" onClick={() => {
@@ -277,14 +327,22 @@ function EncryptionControls({ files, security }: { files: Files; security: Secur
           <button className="run-button" type="submit">Continue</button>
         </>}
       </form>}
+      {mode === "secret" && <form onSubmit={submitSecret}>
+        <p>{resetCase === "current"
+          ? "Enter your current symmetric key. Every encrypted file will be decrypted and re-encrypted under your new key."
+          : "Enter the one-time master recovery code you saved. Every encrypted file will be decrypted and re-encrypted under your new key, and a new master code will replace this one."}</p>
+        <label htmlFor="reset-secret-value">{resetCase === "current" ? "Current symmetric key" : "Master recovery code"}</label>
+        <input id="reset-secret-value" type="password" autoComplete="off" value={secretValue} onChange={event => { setSecretValue(event.target.value); setError(""); }} required />
+        <div className="dialog-actions"><button className="pill" type="button" onClick={() => goTo("email")}>Back</button><button className="run-button" type="submit" disabled={busy}>{busy ? "Resetting..." : "Reset my key"}</button></div>
+      </form>}
       {mode === "identity" && <form onSubmit={submitIdentity}>
         <IdentityStep security={security} method={identityMethod} setMethod={setIdentityMethod} answers={answers} setAnswers={setAnswers}
           phoneCode={phoneCode} setPhoneCode={setPhoneCode} phoneCodeRequested={phoneCodeRequested} setPhoneCodeRequested={setPhoneCodeRequested} setError={setError} />
         <div className="dialog-actions"><button className="pill" type="button" onClick={() => goTo("email")}>Back</button><button className="run-button" type="submit">Continue</button></div>
       </form>}
       {mode === "warning" && <form key={warning} onSubmit={submitWarning}>
-        <p className="key-warning" role="alert">{warning === 1 ? "Every file encrypted with your current key will become permanently unreadable once the new key takes over." : warning === 2 ? "This cannot be undone -- there is no recovery code or old key that can bring those files back." : "Final warning: continuing replaces your symmetric key right now."}</p>
-        <label className="key-confirmation"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} required />{warning === 1 ? "I understand which files will become unreadable." : warning === 2 ? "I understand this is permanent." : "I choose to reset my symmetric key."}</label>
+        <p className="key-warning" role="alert">{warning === 1 ? "Every file encrypted so far will STAY encrypted under your old key -- your new key will not open them." : warning === 2 ? "Unless you later recover the old key or master code, those files remain unreadable -- there is no other way in." : "Final warning: continuing replaces your symmetric key right now."}</p>
+        <label className="key-confirmation"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} required />{warning === 1 ? "I understand my old files stay locked under the old key." : warning === 2 ? "I understand only the old key or master code can ever unlock them." : "I choose to reset my symmetric key."}</label>
         {warning === 3 && <><label htmlFor="confirm-reset-key">Type RESET to confirm</label><input id="confirm-reset-key" value={confirmText} onChange={event => setConfirmText(event.target.value)} autoComplete="off" required pattern="RESET" /></>}
         <div className="dialog-actions"><button className="pill" type="button" onClick={() => dialog.current?.close()}>Cancel</button><button className="run-button key-danger-button" type="submit" disabled={busy || !acknowledged || (warning === 3 && confirmText !== "RESET")}>{busy ? "Resetting..." : warning === 3 ? "Reset my key" : "Next warning"}</button></div>
       </form>}
@@ -295,7 +353,15 @@ function EncryptionControls({ files, security }: { files: Files; security: Secur
           <textarea id="symmetric-key-display" className="key-value" value={displayKey} readOnly rows={3} spellCheck={false} />
           <button className="pill" type="button" onClick={() => copyValue("symmetric-key-display", displayKey)}><Copy size={15} />Copy key</button>
         </div>
-        <label className="key-confirmation"><input type="checkbox" checked={savedKey} onChange={event => setSavedKey(event.target.checked)} />I have copied and saved my key.</label>
+        {displayRecoveryCode && <>
+          <label htmlFor="recovery-code-display">Master recovery code (one-time)</label>
+          <div className="key-copy-row">
+            <textarea id="recovery-code-display" className="key-value" value={displayRecoveryCode} readOnly rows={2} spellCheck={false} />
+            <button className="pill" type="button" onClick={() => copyValue("recovery-code-display", displayRecoveryCode)}><Copy size={15} />Copy code</button>
+          </div>
+          <p className="encryption-hint">If you ever forget your key, this master code is the only way to reset it while keeping your encrypted files readable -- save it separately from the key.</p>
+        </>}
+        <label className="key-confirmation"><input type="checkbox" checked={savedKey} onChange={event => setSavedKey(event.target.checked)} />I have copied and saved my key{displayRecoveryCode ? " and master code" : ""}.</label>
         <div className="dialog-actions"><button className="run-button" type="button" disabled={!savedKey} onClick={() => dialog.current?.close()}>Done</button></div>
       </>}
       {error && <p className="upload-error" role="alert">{error}</p>}

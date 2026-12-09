@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from CommonErrors.Errors import TooManyRequestsError, UnauthorizedError
+from CommonErrors.Errors import ExternalServiceError, TooManyRequestsError, UnauthorizedError
 from Fakes import Clock, FakeEmailSender, FakeHasher, FakeUsers
 from UserLogin.application.UserManager import UserManager
 from WI29_Server.application.AuthService import AuthService
@@ -78,6 +78,34 @@ def test_resend_within_60s_is_rejected(auth):
     auth.register("alice", "alice@example.com", STRONG)
     with pytest.raises(TooManyRequestsError, match=r"wait \d+s"):
         auth.resendVerificationCode("alice")
+
+
+class _FailingSender:
+    def send(self, to, subject, body):
+        raise ExternalServiceError("Could not send the verification email. Try again shortly.")
+
+
+def test_a_failed_signup_email_leaves_nothing_behind_so_retrying_works_immediately(auth):
+    working = auth.emailSender
+    auth.emailSender = _FailingSender()
+    with pytest.raises(ExternalServiceError):
+        auth.register("alice", "alice@example.com", STRONG)
+    auth.emailSender = working
+    auth.register("alice", "alice@example.com", STRONG)  # no "Please wait Ns" cooldown from the failed try
+    assert auth.username(auth.verifyRegistration("alice", _codeSentTo(working, "alice@example.com"))) == "alice"
+
+
+def test_a_failed_resend_email_does_not_start_the_cooldown(auth, clock):
+    auth.register("alice", "alice@example.com", STRONG)
+    working = auth.emailSender
+    clock.now += 61
+    auth.emailSender = _FailingSender()
+    with pytest.raises(ExternalServiceError):
+        auth.resendVerificationCode("alice")
+    auth.emailSender = working
+    auth.resendVerificationCode("alice")  # the failed attempt did not use up the 60s cooldown
+    assert len(working.sent) == 2
+    assert auth.username(auth.verifyRegistration("alice", _codeSentTo(working, "alice@example.com"))) == "alice"
 
 
 def test_resend_is_locked_out_after_10_codes_in_24h(auth, clock):

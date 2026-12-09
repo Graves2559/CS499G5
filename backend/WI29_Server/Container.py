@@ -26,6 +26,7 @@ from UserLogin.application.UserManager import UserManager
 from UserLogin.infrastructure.ScryptPasswordHasher import ScryptPasswordHasher
 from UserLogin.infrastructure.UserDatabaseAdapter import UserDatabaseAdapter
 from WI29_Server.application.AuthService import AuthService
+from WI29_Server.application.ChatService import ChatService
 from WI29_Server.application.FileService import FileService
 from WI29_Server.application.KeyService import KeyService
 from WI29_Server.application.Ports import SmsSender
@@ -33,6 +34,7 @@ from WI29_Server.infrastructure.ConsoleEmailSender import ConsoleEmailSender
 from WI29_Server.infrastructure.ConsoleSmsSender import ConsoleSmsSender
 from WI29_Server.infrastructure.MemoryStores import InMemorySessionStore, SlidingWindowLimiter
 from WI29_Server.infrastructure.MongoContentStore import MongoContentStore
+from WI29_Server.infrastructure.PostgresChatRepository import PostgresChatRepository
 from WI29_Server.infrastructure.PostgresFileRepositories import PostgresFileIndex, PostgresFolderRepository
 from WI29_Server.infrastructure.Settings import Settings
 from WI29_Server.infrastructure.SmtpEmailSender import SmtpEmailSender
@@ -43,6 +45,7 @@ class Container:
     settings: Settings
     auth: AuthService
     files: FileService
+    chats: ChatService
     keys: KeyService
     models: ModelCatalogService
     aiWorkflow: AIWorkflowService
@@ -78,6 +81,7 @@ def buildContainer(settings: Optional[Settings] = None) -> Container:
         MongoContentStore(s.mongoUri, s.mongoDatabase),
         vault=vault,
     )
+    chats = ChatService(PostgresChatRepository(s.conninfo("indexDB")))
     auth = AuthService(
         userManager,
         InMemorySessionStore(s.sessionSeconds),
@@ -101,4 +105,4 @@ def buildContainer(settings: Optional[Settings] = None) -> Container:
         })),
         LLMService(OllamaEngine()),
     )
-    return Container(s, auth, files, keys, models, aiWorkflow, smsSender)
+    return Container(s, auth, files, chats, keys, models, aiWorkflow, smsSender)

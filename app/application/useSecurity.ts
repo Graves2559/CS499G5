@@ -65,6 +65,15 @@ export function useSecurity(gateway: SecurityGateway, signedIn: boolean) {
       return gateway.resetSymmetricKey(confirmationCode, newPassphrase, securityAnswers, phoneCode);
     },
 
+    // Cases 1 and 2 of the key reset: every encrypted file is rotated onto the new key.
+    async resetKeyWithCurrentKey(confirmationCode: string, currentKey: string, newKey: string) {
+      return gateway.resetKeyWithCurrentKey(confirmationCode, currentKey, newKey);
+    },
+
+    async resetKeyWithRecoveryCode(confirmationCode: string, recoveryCode: string, newKey: string) {
+      return gateway.resetKeyWithRecoveryCode(confirmationCode, recoveryCode, newKey);
+    },
+
     async placeAccountOnHold() {
       await gateway.placeAccountOnHold();
       await refresh();

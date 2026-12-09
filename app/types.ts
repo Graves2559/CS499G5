@@ -33,3 +33,24 @@ export type Preferences = {
   lossless: boolean;
   background: string;
 };
+
+// A saved chat (the "Recent" list): one run of the app, so it can be reopened after a refresh or on another device.
+export type ChatSummary = {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ChatData = {
+  input: InputType;
+  text: string;
+  ocrText: string;
+  summary: string;
+  outputType: OutputType;
+  // The uploaded file's name, and (signed in) the id of its saved copy in the Input folder, to bring it back.
+  fileName?: string;
+  fileEntryId?: string;
+};
+
+export type Chat = ChatSummary & { data: ChatData };

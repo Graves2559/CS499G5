@@ -116,15 +116,19 @@ def test_generate_recovery_code_does_not_need_rq4_confirmation(keyService, vault
     assert vault_code
 
 
-def test_reset_symmetric_key_wipes_and_reprovisions_with_identity_proof(keyService, vault, alice):
+def test_case3_reset_symmetric_key_keeps_old_files_encrypted_under_their_old_key(keyService, vault, alice):
     keyService.setupSecurityQuestions(alice, {"First pet?": "Rex"})
     oldVersion, ciphertext = vault.encryptContent("alice", PASSPHRASE, b"diary entry")
     code = confirm(keyService)
     recoveryCode = keyService.resetSymmetricKey(alice, code, NEW_PASSPHRASE, {"First pet?": "Rex"})
     assert recoveryCode
+    # The old file is NOT wiped: it stays encrypted under its old key, so the old passphrase still opens it
+    # (and the new one does not).
+    assert vault.decryptContent("alice", PASSPHRASE, oldVersion, ciphertext) == b"diary entry"
     with pytest.raises(CorruptedDataError):
         vault.decryptContent("alice", NEW_PASSPHRASE, oldVersion, ciphertext)
     newVersion, newCiphertext = vault.encryptContent("alice", NEW_PASSPHRASE, b"fresh start")
+    assert newVersion != oldVersion
     assert vault.decryptContent("alice", NEW_PASSPHRASE, newVersion, newCiphertext) == b"fresh start"
 
 

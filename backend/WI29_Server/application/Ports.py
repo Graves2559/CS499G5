@@ -4,8 +4,9 @@ Ports.py
 The interfaces the use cases depend on. The infrastructure layer implements them (Postgres, MongoDB, in-memory
 stores); the application layer never imports an implementation. Tests use small in-memory fakes.
 '''
-from typing import Any, List, Optional, Protocol, Tuple
+from typing import Any, Callable, List, Optional, Protocol, Tuple
 
+from WI29_Server.domain.Chats import Chat
 from WI29_Server.domain.Files import FileEntry, Folder
 
 
@@ -36,15 +37,19 @@ class Accounts(Protocol):
     def setEncryptChoice(self, user: Account, encryptChoice: bool) -> None: ...
 
     # RQ1 (strict): stores a PENDING registration (not a real account yet) and returns the code to email.
-    # Raises ValidationError/ConflictError exactly like the old instant registerUser did.
-    def beginRegistration(self, username: str, email: str, password: str) -> str: ...
+    # Raises ValidationError/ConflictError exactly like the old instant registerUser did. `deliver(code)` sends
+    # the code before anything is stored; if it raises, nothing is stored.
+    def beginRegistration(self, username: str, email: str, password: str,
+                          deliver: Optional[Callable[[str], None]] = None) -> str: ...
 
     # RQ1 (strict): confirms the code and creates the account for the first time. Raises ValidationError on a
     # wrong/expired code, or when there is no such pending registration.
     def completeRegistration(self, username: str, code: str) -> Account: ...
 
     # Returns (email, code) for a pending registration, to email a fresh code (e.g. "Resend code").
-    def resendRegistrationCode(self, username: str) -> Tuple[str, str]: ...
+    # `deliver(email, code)` sends it before the new code is saved; if it raises, the old state is kept.
+    def resendRegistrationCode(self, username: str,
+                               deliver: Optional[Callable[[str, str], None]] = None) -> Tuple[str, str]: ...
 
     # RQ5/RQ8: sets up (or replaces) a user's security-question answers; verifies a set of candidate answers
     # (vacuously true if the user has none configured).
@@ -139,6 +144,9 @@ class FileIndex(Protocol):
 
     def nameTaken(self, username: str, parentId: Optional[str], name: str, exceptId: Optional[str]) -> bool: ...
 
+    def delete(self, username: str, entryId: str) -> None:
+        '''Removes the index row; does nothing if the entry does not exist.'''
+
 
 class ContentStore(Protocol):
     def put(self, username: str, entryId: str, content: bytes, contentType: str) -> str:
@@ -148,6 +156,19 @@ class ContentStore(Protocol):
         '''Raises NotFoundError if the content is gone.'''
 
     def delete(self, mediaId: str) -> None: ...
+
+
+class ChatRepository(Protocol):
+    def list(self, username: str) -> List[Chat]:
+        '''Every chat of the user without its data (an empty dict) -- use find to read one in full.'''
+
+    def find(self, username: str, chatId: str) -> Optional[Chat]: ...
+
+    def upsert(self, username: str, chat: Chat) -> None:
+        '''Inserts the chat, or replaces the title, data and updatedAt of the one with this id.'''
+
+    def delete(self, username: str, chatId: str) -> None:
+        '''Does nothing if the chat does not exist.'''
 
 
 class SessionStore(Protocol):
@@ -177,11 +198,16 @@ class SymmetricKeyVault(Protocol):
 
     def hasKey(self, username: str) -> bool: ...
 
+    # True when encrypting content needs no symmetric key at all (a key exists and supports sealed
+    # encryption); decrypting always needs the key.
+    def canEncryptWithoutKey(self, username: str) -> bool: ...
+
     # Raises CommonErrors.Errors.ConflictError if the user already has a key.
     def createKey(self, username: str, passphrase: str) -> Any: ...
 
-    # Returns (keyVersion, ciphertext); keyVersion must be stored alongside the ciphertext.
-    def encryptContent(self, username: str, symmetricKey: str, plaintext: bytes) -> Tuple[int, bytes]: ...
+    # Returns (keyVersion, ciphertext). symmetricKey is only needed to create the account's first key (or on
+    # a legacy record) -- pass None otherwise. Raises ValidationError when it is needed but missing.
+    def encryptContent(self, username: str, symmetricKey: Optional[str], plaintext: bytes) -> Tuple[int, bytes]: ...
 
     # Raises CommonErrors.Errors.CorruptedDataError on a wrong symmetricKey or tampered/corrupted ciphertext.
     def decryptContent(self, username: str, symmetricKey: str, keyVersion: int, ciphertext: bytes) -> bytes: ...
@@ -204,3 +230,7 @@ class SymmetricKeyVault(Protocol):
 
     # Caller must delete every one of this user's encrypted files BEFORE calling this.
     def wipeAndReprovision(self, username: str, confirmationCode: str, newPassphrase: str) -> Tuple[Any, str]: ...
+
+    # Case 3 (know neither secret): provisions a new key, RETAINING the old records -- files already
+    # encrypted stay encrypted under their respective old key. Returns (new record, new recovery code).
+    def provisionNewKey(self, username: str, confirmationCode: str, newPassphrase: str) -> Tuple[Any, str]: ...

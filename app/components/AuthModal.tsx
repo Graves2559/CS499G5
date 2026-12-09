@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction, type RefObject } from "react";
 import { X } from "lucide-react";
 
-const RESEND_COOLDOWN_SECONDS = 30;
+// Must match the server's resend cooldown (VerificationCode.RESEND_COOLDOWN, 60s): a shorter countdown enables
+// "Resend code" while the server still refuses it with "Please wait Ns before requesting another code."
+const RESEND_COOLDOWN_SECONDS = 60;
 
 type AuthModalProps = {
   dialogRef: RefObject<HTMLDialogElement | null>;
