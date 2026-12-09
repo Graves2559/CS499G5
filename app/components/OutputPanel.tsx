@@ -1,8 +1,8 @@
 import { useState, type Dispatch, type SetStateAction } from "react";
-import { Plus, ChevronDown, Download, BookOpen, Play } from "lucide-react";
 import type { OutputType } from "../types";
 import { useFileUrl } from "../hooks/useFileUrl";
 import { saveDownload } from "../infrastructure/download";
+import { Plus, ChevronDown, Download, BookOpen, Play, Pause, Loader2 } from "lucide-react";
 
 type OutputPanelProps = {
   outputType: OutputType;
@@ -15,9 +15,12 @@ type OutputPanelProps = {
   outputPdf: File | null;
   word: string;
   setWord: Dispatch<SetStateAction<string>>;
+  onSpeak: () => void;
+  speech: "idle" | "loading" | "playing" | "paused";
+  canSpeak: boolean;
 };
 
-export default function OutputPanel({ outputType, setOutputType, summary, ocrText, canSummarize, processing, onSummarize, outputPdf, word, setWord }: OutputPanelProps) {
+export default function OutputPanel({ outputType, setOutputType, summary, ocrText, canSummarize, processing, onSummarize, outputPdf, word, setWord, onSpeak, speech, canSpeak }: OutputPanelProps) {
   const outputPdfUrl = useFileUrl(outputPdf);
   const [defineNotice, setDefineNotice] = useState("");
 
@@ -59,7 +62,14 @@ export default function OutputPanel({ outputType, setOutputType, summary, ocrTex
             </> : <div className="media-empty empty-state"><span className="empty-icon"><Plus size={20} strokeWidth={1.5} /></span><p>Check PDF, then run OCR or Summarize<br />to create a downloadable PDF.</p></div>}
           </div>
           <div className="output-actions">
-            <button className="pill" type="button" aria-label="Play output audio" title="Play output audio"><Play size={17} />Play</button>
+          <button className="pill" type="button" onClick={onSpeak} disabled={speech === "loading" || (speech === "idle" && !canSpeak)}
+            aria-label={speech === "playing" ? "Pause audio" : speech === "paused" ? "Resume audio" : "Play output audio"}
+            title={speech === "playing" ? "Pause audio" : speech === "paused" ? "Resume audio" : "Play output audio"}>
+            {speech === "loading" ? <><Loader2 size={17} className="spin" />Loading...</>
+              : speech === "playing" ? <><Pause size={17} />Pause</>
+              : speech === "paused" ? <><Play size={17} />Resume</>
+              : <><Play size={17} />Play</>}
+          </button>
           </div>
         </section>);
 }

@@ -218,3 +218,5 @@
 }
 .reset-case-options { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 14px; }
 .reset-case-options .key-confirmation { align-items: flex-start; }
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
