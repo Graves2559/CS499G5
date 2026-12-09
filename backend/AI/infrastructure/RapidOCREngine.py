@@ -24,5 +24,5 @@ class RapidOCREngine:
             raise ExternalServiceError("RapidOCR failed to process the input file.") from error
 
         if not texts:
-            raise ExternalServiceError("There was no text detected in the input file.")
+            raise ExternalServiceError("RapidOCR returned no text.")
         return OCRResult("\n".join(str(text) for text in texts), model_id)

@@ -13,8 +13,8 @@ class StaticModelCatalog:
             ModelInfo("llama3.1:8b", "Llama 3.1 8B", "summarizer", True),
             ModelInfo("qwen2.5:7b", "Qwen 2.5 7B", "summarizer", True),
             ModelInfo("rapidocr-standard", "RapidOCR", "ocr", True),
-            ModelInfo("trocr-handwritten", "TrOCR", "ocr", True),
-            ModelInfo("CRNN", "CRNN", "ocr", True),
+            ModelInfo("trocr-handwritten", "TrOCR", "ocr", False),
+            ModelInfo("CRNN", "CRNN", "ocr", False),
         ))
 
     def list_models(self) -> Sequence[ModelInfo]:

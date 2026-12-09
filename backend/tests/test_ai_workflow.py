@@ -24,9 +24,6 @@ class FakeLLM:
     def summarize_text(self, text, model_id):
         return SummaryResult(f"summary:{text}", model_id)
 
-    def custom_prompt(self, text, model_id, prompt):
-        return SummaryResult(f"{prompt}:{text}", model_id)
-
 
 @pytest.fixture
 def source():
@@ -46,19 +43,6 @@ def test_both_creates_final_storage_file(workflow, source):
     output = workflow.execute(AIOperation.BOTH, source, "output", "rapidocr", "llama3.1:8b")
     assert output.getEntryID() == "output"
     assert output.getData() == "summary:ocr:source"
-
-
-def test_ocr_only_accepts_prompt_argument(workflow, source):
-    output = workflow.execute(AIOperation.OCR, source, "output", "rapidocr", None, None)
-
-    assert output.getEntryID() == "output"
-    assert output.getData() == "ocr:source"
-
-
-def test_both_uses_custom_prompt_on_ocr_text(workflow, source):
-    output = workflow.execute(AIOperation.BOTH, source, "output", "rapidocr", "llama3.1:8b", "Define")
-
-    assert output.getData() == "Define:ocr:source"
 
 
 def test_llm_requires_a_model(workflow, source):

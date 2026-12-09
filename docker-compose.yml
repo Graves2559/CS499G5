@@ -34,7 +34,7 @@ services:
       SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS:-}
       SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
       # Reaches the ollama service below instead of the ollama Python package's localhost:11434 default.
-      OLLAMA_HOST: ${WI29_OLLAMA_HOST:-http://ollama:11434}
+      OLLAMA_HOST: http://ollama:11434
     depends_on:
       postgres:
         condition: service_healthy

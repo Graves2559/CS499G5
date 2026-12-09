@@ -16,5 +16,3 @@ Where Container.py -> 1A and 1B -> 2 -> 3
 such that a route (interface) calls a function (application), which uses some (domain) rules to call a port (for the infrastructure)
 
 
-# Does this work?
-
