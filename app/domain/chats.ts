@@ -9,9 +9,7 @@ export type ChatSession = {
   ocrText: string;
   summary: string;
   processingOptions: ProcessingOptions;
-  imageFile: File | null;
-  pdfFile: File | null;
-  outputImage: File | null;
+  inputFile: File | null;
   outputPdf: File | null;
   status: string;
 };
@@ -27,7 +25,7 @@ export type Chat = {
 
 export const NEW_CHAT_TITLE = "New chat";
 
-export function emptySession(input: InputType = "Image", outputType: OutputType = "Text"): ChatSession {
+export function emptySession(input: InputType = "File", outputType: OutputType = "Text"): ChatSession {
   return {
     input,
     outputType,
@@ -35,29 +33,26 @@ export function emptySession(input: InputType = "Image", outputType: OutputType 
     ocrText: "",
     summary: "",
     processingOptions: { volume: 100, pdf: false, prompt: "" },
-    imageFile: null,
-    pdfFile: null,
-    outputImage: null,
+    inputFile: null,
     outputPdf: null,
     status: "",
   };
 }
 
-export function newChat(input: InputType = "Image", outputType: OutputType = "Text"): Chat {
+export function newChat(input: InputType = "File", outputType: OutputType = "Text"): Chat {
   return { id: crypto.randomUUID(), title: NEW_CHAT_TITLE, updatedAt: new Date().toISOString(), session: emptySession(input, outputType) };
 }
 
 // A chat with nothing in it does not need a second "New chat" next to it.
 export function isBlank(session: ChatSession): boolean {
   return !session.text.trim() && !session.ocrText && !session.summary && !session.processingOptions.prompt.trim()
-    && !session.imageFile && !session.pdfFile && !session.outputImage && !session.outputPdf;
+    && !session.inputFile && !session.outputPdf;
 }
 
 // The tab's name: the prompt if there is one, otherwise the text or the file name.
 export function titleFor(session: ChatSession): string {
-  const file = session.input === "PDF" ? session.pdfFile : session.imageFile;
   const source = session.processingOptions.prompt.trim()
-    || (session.input === "Texts" ? session.text.trim() : file?.name ?? "");
+    || (session.input === "Texts" ? session.text.trim() : session.inputFile?.name ?? "");
   const oneLine = source.replace(/\s+/g, " ");
   if (!oneLine) return NEW_CHAT_TITLE;
   return oneLine.length > 32 ? `${oneLine.slice(0, 31)}…` : oneLine;

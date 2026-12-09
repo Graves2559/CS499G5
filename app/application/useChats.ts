@@ -29,7 +29,7 @@ export function useChats() {
       setChats(list => list.map(chat => chat.id === activeId ? updated : chat));
     },
 
-    // Starts a fresh chat, unless the current one is still empty (no point in two blank chats at once).
+    // Starts a fresh chat, unless the current one is still blank (no point in two blank chats at once).
     create(current: ChatSession): ChatSession | null {
       if (isBlank(current)) return null;
       const fresh = newChat(current.input, current.outputType);
