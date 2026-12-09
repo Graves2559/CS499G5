@@ -61,30 +61,68 @@ If that connectivity check fails, set the Windows Ollama `OLLAMA_HOST` environme
 
 Stop with `docker compose down` (keeps the data) or `docker compose down -v` (also deletes the Postgres, Mongo and pgAdmin data).
 
+# Repository structure
+
+The tree below shows the checked-in source and configuration layout. Local environments and generated output (such as `.venv/`, `node_modules/`, and `dist/`) are intentionally omitted.
+
+```
+CS499G5/
+  app/                 React + TypeScript frontend
+    application/       frontend use cases and gateway interfaces
+    components/        UI components
+    domain/            frontend rules
+    hooks/             shared UI hooks
+    infrastructure/    API and download adapters
+    main.tsx, page.tsx, types.ts, globals.css
+  backend/
+    AI/                OCR and LLM workflow
+      application/     workflow, OCR/LLM services, ports, model catalog
+      domain/          model and result types
+      infrastructure/  OCR engines, model routing, Ollama adapter
+      interface/       AI API routes and schemas
+      Training/        CRNN training script
+    CommonErrors/      shared application errors
+    Database/          Postgres Dockerfile, initialization SQL, pgAdmin config
+    FolderStructure_User/ file and folder storage model and utilities
+    MongoDB_files/     MongoDB/GridFS-related modules and documentation
+    Security/          encryption and key-management layers
+    UserLogin/         account and verification layers
+    WI29_Server/       FastAPI server, file/auth services, adapters, and routes
+    tests/             backend unit, architecture, and end-to-end tests
+    conftest.py, pytest.ini
+  public/              static frontend assets
+  scripts/             architecture check and native Ollama helper
+  TTS/                 speech-related scripts
+  crnn_iam_refined_checkpoint.pt
+  docker-compose.yml   application and service orchestration
+  package.json         frontend scripts and dependencies
+  index.html, tsconfig.json, vite.config.ts
+```
+
 # Architecture
 
-The backend follows clean architecture: source code dependencies only point inward.
+The primary backend application follows clean architecture: source code dependencies point inward.
 
 ```
 backend/
-  AI/              OCR and LLM
+  AI/                  OCR and LLM
     application/
     domain/
-    infrastructure/  OCR and LLM Engines, API calls for RapidOCR and TrOCR, model for CRNN
-    interface/        
-    training/
-  CommonErrors/    shared kernel: the errors every layer can raise (no HTTP knowledge)
-  UserLogin/       accounts
-    domain/          User entity, account rules (valid username/email, password strength)
-    application/     UserManager (register, authenticate, edit) + Ports (UserRepository, PasswordHasher)
-    infrastructure/  UserDatabaseAdapter (Postgres), ScryptPasswordHasher
-  WI29_Server/     files, sessions, HTTP
-    domain/          Folder / FileEntry, naming and file-type rules, size limit
-    application/     FileService, AuthService + Ports (repositories, content store, sessions)
-    infrastructure/  Postgres repositories, MongoDB content store, in-memory sessions/limiters, Settings
-    interface/       FastAPI routers, request schemas, the error-to-HTTP-status mapping
-    Container.py     composition root: the only place that builds the concrete classes
-    httpAPI.py       builds the FastAPI app from the container; main.py starts uvicorn + the Cloudflare tunnel
+    infrastructure/
+    interface/
+    Training/
+  CommonErrors/        shared errors (no HTTP knowledge)
+  UserLogin/           account rules, use cases, and Postgres adapter
+  Security/            encryption/key domain, services, and adapters
+  WI29_Server/         file and account use cases, HTTP, and storage adapters
+    domain/
+    application/
+    infrastructure/
+    interface/
+    Container.py       composition root for concrete services
+    httpAPI.py         constructs the FastAPI app; main.py starts the server
+  Database/            Postgres schemas and database image configuration
+  tests/               unit, architecture, and end-to-end tests
 ```
 
 - **domain** imports nothing from the other layers and does no I/O; **application** imports only the domain, the shared `CommonErrors` and the ports it defines (it reaches another context such as accounts through a port, never by importing its classes); **infrastructure** and **interface** implement/consume those ports and never import each other; only `Container.py` builds concrete infrastructure. `backend/tests/test_architecture.py` fails if an import breaks any of this.
