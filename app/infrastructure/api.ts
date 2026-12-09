@@ -114,4 +114,8 @@ export const api: AuthGateway & FilesGateway & AIGateway & SecurityGateway & { s
     const result = await (await request("/api/ai/process", { method: "POST", body: form })).json();
     return { entryId: result.entry_id, name: result.name, data: result.data };
   },
+  async define(word){
+    const result = await (await request("/api/ai/define", { method: "POST", ...json({ word }) })).json() as { definition: string };
+    return result.definition;
+  }
 };

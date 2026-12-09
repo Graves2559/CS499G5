@@ -54,6 +54,7 @@ export interface AIGateway {
   listModels(): Promise<AIModel[]>;
   // Runs OCR and/or LLM summarization server-side; the result is already saved as outputEntryId.
   process(request: AIProcessRequest): Promise<AIProcessResult>;
+  define(word: string): Promise<string>;
 }
 
 export type IdentityOptions = {
