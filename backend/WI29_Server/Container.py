@@ -106,4 +106,4 @@ def buildContainer(settings: Optional[Settings] = None) -> Container:
         "CRNN": LineSegmentingOCREngine(line_cropper, CRNNEngine()),
     }))
     aiWorkflow = AIWorkflowService(ocr, LLMService(OllamaEngine()))
-    return Container(s, auth, files, keys, models, aiWorkflow, smsSender)
+    return Container(s, auth, files, chats, keys, models, aiWorkflow, smsSender)

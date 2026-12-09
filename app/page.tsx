@@ -61,7 +61,7 @@ export default function Home() {
     if (!session) return;
     discardAudio();
     setInput(session.input === "Texts" ? "Texts" : "File");
-    setOutputType(["Text", "Summary", "PDF"].includes(session.outputType) ? session.outputType : "Text");
+    setOutputType(session.outputType === "PDF" ? "PDF" : "Text");
     setText(session.text); setOcrText(session.ocrText ?? (session.input === "Texts" ? session.text : "")); setSummary(session.summary);
     setProcessingOptions(current => ({ ...session.processingOptions, volume: current.volume }));
     setInputFile(session.input === "PDF" ? session.pdfFile : session.imageFile); setOutputPdf(session.outputPdf);
@@ -133,7 +133,7 @@ export default function Home() {
       files.recordServerText("output", result.data, outputName);
       let savedResult: Partial<ChatSession> = operation === "ocr"
         ? { ocrText: result.data, summary: "", outputType: "Text", status: "OCR complete.", outputPdf: isPdf ? inputFile : null }
-        : { ocrText: input === "Texts" ? text : ocrText, summary: result.data, outputType: "Summary", outputPdf: null, status: "Summary ready." };
+        : { ocrText: input === "Texts" ? text : ocrText, summary: result.data, outputType: "Text", outputPdf: null, status: "Summary ready." };
       if (operation === "ocr") {
         setOcrText(result.data);
         setSummary("");
@@ -141,7 +141,7 @@ export default function Home() {
         setStatus("OCR complete. Click Summarize below the recognized text when ready.");
       } else {
         setSummary(result.data);
-        setOutputType("Summary");
+        setOutputType("Text");
         setStatus("Summary ready.");
       }
       if (processingOptions.pdf) {
@@ -213,7 +213,7 @@ export default function Home() {
     const audio = useRef<HTMLAudioElement | null>(null);
     const audioText = useRef("");   // the text the current audio was made from
     const [speech, setSpeech] = useState<"idle" | "loading" | "playing" | "paused">("idle");
-    const speakableText = outputType === "Summary" ? summary : ocrText;
+    const speakableText = summary || ocrText;
   
     function discardAudio() {
       audio.current?.pause();
@@ -293,7 +293,7 @@ export default function Home() {
           onSelectOcrModel={setSelectedOcrModel}
           processingOptions={processingOptions}
           onProcessingOptionsChange={setProcessingOptions}
-          onTypeChange={type => { setInput(type); setOcrText(""); setSummary(""); setOutputPdf(null); setOutputType(type === "Texts" ? "Summary" : "Text"); setError(""); setStatus(""); }}
+          onTypeChange={type => { setInput(type); setOcrText(""); setSummary(""); setOutputPdf(null); setOutputType("Text"); setError(""); setStatus(""); }}
           onTextChange={setText}
           onFileChange={chooseFile}
           onRemoveFile={() => { setInputFile(null); setOcrText(""); setSummary(""); setOutputPdf(null); setOutputType("Text"); setError(""); setStatus(""); }}

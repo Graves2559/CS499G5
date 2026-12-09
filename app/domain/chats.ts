@@ -36,7 +36,7 @@ export const NEW_CHAT_TITLE = "New chat";
 export function emptySession(): ChatSession {
   return {
     input: "Image",
-    outputType: "Summary",
+    outputType: "Text",
     text: "",
     summary: "",
     processingOptions: { ocr: true, llm: true, volume: 100, pdf: false, prompt: "" },

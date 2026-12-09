@@ -1,7 +1,7 @@
 export type WorkspaceInputType = "File" | "Texts";
 // Older saved chats still use separate image and PDF input types.
 export type InputType = WorkspaceInputType | "Image" | "PDF";
-export type OutputType = "Text" | "Summary" | "PDF";
+export type OutputType = "Text" | "PDF";
 
 export type AIModel = {
   id: string;

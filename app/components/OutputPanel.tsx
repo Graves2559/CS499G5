@@ -57,11 +57,11 @@ export default function OutputPanel({ outputType, setOutputType, summary, ocrTex
   </aside>;
 
   return (<section className="panel output-panel" aria-labelledby="output-title">
-          <div className="panel-heading"><h2 id="output-title">Output</h2><div className="select-wrap"><select aria-label="Output type" value={outputType} onChange={e => { setOutputType(e.target.value as OutputType); setWord(""); }}><option>Text</option><option>Summary</option><option>PDF</option></select><ChevronDown size={16} /></div></div>
+          <div className="panel-heading"><h2 id="output-title">Output</h2><div className="select-wrap"><select aria-label="Output type" value={outputType} onChange={e => { setOutputType(e.target.value as OutputType); setWord(""); }}><option>Text</option><option>PDF</option></select><ChevronDown size={16} /></div></div>
           <div className="output-body result-body">
             {outputType === "Text" ? <>
               <div className="summary-layout">
-                <textarea className="text-input summary-text" aria-label="Text output" readOnly value={ocrText}
+                <textarea className="text-input summary-text" aria-label="Text output" readOnly value={summary || ocrText}
                   placeholder="Run OCR on a file or submit text to see it here."
                   onSelect={handleWordSelect} />
                 {definitionPanel}
@@ -70,13 +70,6 @@ export default function OutputPanel({ outputType, setOutputType, summary, ocrTex
                 <button className="run-button" type="button" disabled={!canSummarize || processing} onClick={onSummarize}>
                   {processing ? "Summarizing..." : "Summarize"}
                 </button>
-              </div>
-            </> : outputType === "Summary" ? <>
-              <div className="summary-layout">
-                <textarea className="text-input summary-text" aria-label="Summary output" readOnly value={summary}
-                  placeholder="Click Summarize to create a summary."
-                  onSelect={handleWordSelect} />
-                {definitionPanel}
               </div>
             </> : outputType === "PDF" && outputPdf && outputPdfUrl ? <>
               <object className="pdf-viewer" data={outputPdfUrl} type="application/pdf" aria-label={`PDF preview: ${outputPdf.name}`}><p>This browser cannot preview this PDF. Use Download PDF below.</p></object>
