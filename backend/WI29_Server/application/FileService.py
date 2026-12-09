@@ -16,6 +16,9 @@ from WI29_Server.domain.Files import (
 
 _NAME_TAKEN = "An item with this name already exists in this folder."
 _NEEDS_PASSPHRASE = "Enter your passphrase to decrypt this file."
+_NEEDS_KEY = "Enter your symmetric key."
+_ALREADY_ENCRYPTED = "This file is already encrypted. Decrypt it first to use a different key."
+_NOT_ENCRYPTED = "This file is not encrypted."
 
 
 def _nowIso() -> str:
@@ -143,6 +146,44 @@ class FileService:
                 raise ValidationError(_NEEDS_PASSPHRASE)
             data = self.vault.decryptContent(username, symmetricKey, entry.keyVersion, data)
         return data, entry.contentType or "application/octet-stream", entry.name
+
+    # Encrypts this file's content in place under `symmetricKey`. If this is the user's very first encrypted
+    # file, this transparently creates their symmetric key (see EncryptionManager.ensureKey) -- there is no
+    # separate "create a key" step. Raises ValidationError if the file is already encrypted.
+    def encryptFile(self, username: str, entryId: str, symmetricKey: str):
+        entry = self._requireOwnFile(username, entryId, symmetricKey)
+        if entry.keyVersion is not None:
+            raise ValidationError(_ALREADY_ENCRYPTED)
+        plaintext = self.content.get(entry.mediaId)
+        keyVersion, ciphertext = self.vault.encryptContent(username, symmetricKey, plaintext)
+        self._replaceContent(username, entry, ciphertext, keyVersion)
+
+    # Decrypts this file's content in place, restoring it to plaintext. Raises ValidationError if the file
+    # is not currently encrypted, CorruptedDataError (via the vault) on the wrong symmetricKey.
+    def decryptFile(self, username: str, entryId: str, symmetricKey: str):
+        entry = self._requireOwnFile(username, entryId, symmetricKey)
+        if entry.keyVersion is None:
+            raise ValidationError(_NOT_ENCRYPTED)
+        ciphertext = self.content.get(entry.mediaId)
+        plaintext = self.vault.decryptContent(username, symmetricKey, entry.keyVersion, ciphertext)
+        self._replaceContent(username, entry, plaintext, None)
+
+    def _requireOwnFile(self, username: str, entryId: str, symmetricKey: str) -> FileEntry:
+        if not symmetricKey:
+            raise ValidationError(_NEEDS_KEY)
+        if self.vault is None:
+            raise ValidationError("Encryption is not available.")
+        entry = self.files.find(username, entryId)
+        if entry is None or entry.mediaId is None:
+            raise NotFoundError("File not found.")
+        return entry
+
+    def _replaceContent(self, username: str, entry: FileEntry, data: bytes, keyVersion: Optional[int]):
+        newMediaId = self.content.put(username, entry.id, data, entry.contentType)
+        self.files.upsert(username, FileEntry(entry.id, entry.parentId, entry.name, entry.description,
+                                              entry.contentType, entry.size, entry.favorite,
+                                              entry.dateModified, newMediaId, keyVersion))
+        self._deleteQuietly(entry.mediaId)
 
     # RQ: every 180 days (NIST), or on demand -- generates a brand-new dataKey and re-encrypts every one of
     # this user's encrypted files under it. The passphrase itself is unchanged; see KeyService for changing

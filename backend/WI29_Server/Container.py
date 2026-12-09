@@ -28,7 +28,9 @@ from UserLogin.infrastructure.UserDatabaseAdapter import UserDatabaseAdapter
 from WI29_Server.application.AuthService import AuthService
 from WI29_Server.application.FileService import FileService
 from WI29_Server.application.KeyService import KeyService
+from WI29_Server.application.Ports import SmsSender
 from WI29_Server.infrastructure.ConsoleEmailSender import ConsoleEmailSender
+from WI29_Server.infrastructure.ConsoleSmsSender import ConsoleSmsSender
 from WI29_Server.infrastructure.MemoryStores import InMemorySessionStore, SlidingWindowLimiter
 from WI29_Server.infrastructure.MongoContentStore import MongoContentStore
 from WI29_Server.infrastructure.PostgresFileRepositories import PostgresFileIndex, PostgresFolderRepository
@@ -44,6 +46,7 @@ class Container:
     keys: KeyService
     models: ModelCatalogService
     aiWorkflow: AIWorkflowService
+    smsSender: SmsSender
 
     # The databases may still be starting when the server starts, so this retries. The web server stays up meanwhile.
     def seedAdmin(self, attempts: int = 30, delaySeconds: float = 2):
@@ -83,10 +86,12 @@ def buildContainer(settings: Optional[Settings] = None) -> Container:
         emailSender=(SmtpEmailSender(s.smtpHost, s.smtpPort, s.smtpUsername, s.smtpPassword,
                                      s.smtpFromAddress, s.smtpUseTls)
                     if s.smtpHost else ConsoleEmailSender()),
-        resendLimiter=SlidingWindowLimiter(s.resendMaxPerWindow, s.resendWindowSeconds),
         onSignedIn=files.ensureDefaultFolders,  # everyone who signs in has their default folders
     )
     keys = KeyService(userManager, vault)
+    # RQ6: no real SMS provider is configured yet -- prints to the server logs instead, mirroring
+    # ConsoleEmailSender until a real provider (e.g. Twilio) is wired in the same way SmtpEmailSender was.
+    smsSender = ConsoleSmsSender()
     models = ModelCatalogService(StaticModelCatalog())
     aiWorkflow = AIWorkflowService(
         OCRService(OCRModelRouter({
@@ -96,4 +101,4 @@ def buildContainer(settings: Optional[Settings] = None) -> Container:
         })),
         LLMService(OllamaEngine()),
     )
-    return Container(s, auth, files, keys, models, aiWorkflow)
+    return Container(s, auth, files, keys, models, aiWorkflow, smsSender)

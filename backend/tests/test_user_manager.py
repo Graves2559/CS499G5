@@ -1,9 +1,10 @@
+import hashlib
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from CommonErrors.Errors import ConflictError, UnauthorizedError, ValidationError
-from Fakes import FakeHasher, FakeUsers
+from CommonErrors.Errors import ConflictError, TooManyRequestsError, UnauthorizedError, ValidationError
+from Fakes import Clock, FakeHasher, FakeUsers
 from UserLogin.application.UserManager import UserManager
 from UserLogin.domain.User import User
 
@@ -25,10 +26,100 @@ def manager(users, hasher):
     return UserManager(users, hasher)
 
 
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+@pytest.fixture
+def tickingManager(users, hasher, clock):
+    '''A manager whose clock can be advanced (clock.now += ...), for tests exercising RQ7's resend
+    cooldown/lockout without real sleeps.'''
+    return UserManager(users, hasher, clock=lambda: datetime.fromtimestamp(clock.now, tz=timezone.utc))
+
+
 def test_register_stores_the_account_with_a_password_hash(manager, users):
     user = manager.registerUser("alice", "alice@example.com", STRONG)
     assert user.hasPassword()
     assert users.get("alice") is user
+
+
+def test_begin_registration_does_not_create_the_account_until_verified(manager, users):
+    manager.beginRegistration("alice", "alice@example.com", STRONG)
+    assert users.get("alice") is None  # RQ1 (strict): not in `users` yet
+    assert "alice" in users.pending
+
+
+def test_complete_registration_creates_the_account_and_clears_the_pending_row(manager, users):
+    code = manager.beginRegistration("alice", "alice@example.com", STRONG)
+    user = manager.completeRegistration("alice", code)
+    assert users.get("alice") is user
+    assert user.hasPassword()
+    assert "alice" not in users.pending
+
+
+def test_wrong_code_does_not_create_the_account(manager, users):
+    code = manager.beginRegistration("alice", "alice@example.com", STRONG)
+    wrong = "000000" if code != "000000" else "111111"
+    with pytest.raises(ValidationError, match="Wrong verification code"):
+        manager.completeRegistration("alice", wrong)
+    assert users.get("alice") is None  # still nothing in `users`
+    assert "alice" in users.pending  # the pending registration survives a wrong guess, for a retry
+
+
+def test_a_wrong_guess_then_the_correct_code_still_completes_registration():
+    '''Regression test: a real Postgres pending_registrations row has NOT NULL columns for the code/expiry,
+    so completeRegistration must not try to persist the "cleared" (all-None) state that a *successful*
+    verify leaves behind -- only a genuinely wrong guess needs to persist anything (the incremented attempt
+    count). RowBackedFakeUsers (not FakeUsers) is used here since it rebuilds a fresh User on every call,
+    the same way the real adapter does, so this exercises the actual code path that re-fetches between calls.'''
+    manager = UserManager(RowBackedFakeUsers(), FakeHasher())
+    code = manager.beginRegistration("alice", "alice@example.com", STRONG)
+    wrong = "000000" if code != "000000" else "111111"
+    with pytest.raises(ValidationError, match="Wrong verification code"):
+        manager.completeRegistration("alice", wrong)
+    user = manager.completeRegistration("alice", code)  # must not raise
+    assert manager.users.get("alice").getEmail() == user.getEmail() == "alice@example.com"
+
+
+def test_begin_registration_rejects_an_email_already_pending_under_a_different_username(manager):
+    manager.beginRegistration("alice", "alice@example.com", STRONG)
+    with pytest.raises(ConflictError):
+        manager.beginRegistration("alice2", "alice@example.com", STRONG)  # same email, different username
+
+
+def test_begin_registration_allows_retrying_the_same_username(tickingManager, users, clock):
+    '''A typo'd email, or just clicking "sign up" again -- overwrites the earlier pending attempt rather
+    than conflicting, since nothing was ever actually created for it. The RQ7 cooldown still applies (this
+    is a resend in all but name), so the retry needs to be past it.'''
+    tickingManager.beginRegistration("alice", "alice@typo.com", STRONG)
+    clock.now += 61
+    code = tickingManager.beginRegistration("alice", "alice@example.com", STRONG)  # corrected email
+    user = tickingManager.completeRegistration("alice", code)
+    assert user.getEmail() == "alice@example.com"
+    assert users.get("alice") is user
+
+
+def test_begin_registration_rejects_a_username_or_email_already_confirmed(manager):
+    manager.registerUser("bob", "bob@example.com", STRONG)
+    with pytest.raises(ConflictError):
+        manager.beginRegistration("anyone", "bob@example.com", STRONG)
+    with pytest.raises(ConflictError):
+        manager.beginRegistration("bob", "new@example.com", STRONG)
+
+
+def test_resend_registration_code_returns_a_fresh_code_for_the_same_email(tickingManager, users, clock):
+    tickingManager.beginRegistration("alice", "alice@example.com", STRONG)
+    clock.now += 61
+    email, code = tickingManager.resendRegistrationCode("alice")
+    assert email == "alice@example.com"
+    user = tickingManager.completeRegistration("alice", code)
+    assert users.get("alice") is user
+
+
+def test_resend_registration_code_for_an_unknown_username_fails(manager):
+    with pytest.raises(ValidationError, match="No pending registration"):
+        manager.resendRegistrationCode("nobody")
 
 
 @pytest.mark.parametrize("username,email,message", [
@@ -112,7 +203,7 @@ def test_code_is_discarded_after_too_many_wrong_guesses(manager):
     for _ in range(5):
         with pytest.raises(ValidationError, match="Wrong verification code"):
             manager.verifyEmail(user, wrong)
-    with pytest.raises(ValidationError, match="No email is waiting"):
+    with pytest.raises(ValidationError, match="No code is waiting"):
         manager.verifyEmail(user, code)
 
 
@@ -141,6 +232,7 @@ class RowBackedFakeUsers:
 
     def __init__(self):
         self.rows = {}
+        self.pendingRows = {}
 
     def get(self, username):
         row = self.rows.get(username)
@@ -168,7 +260,7 @@ class RowBackedFakeUsers:
             "pending": user.getPendingVerification(),
         }
 
-    def update(self, username, email=None, encryptChoice=None):
+    def update(self, username, email=None, encryptChoice=None, onHold=None):
         if email is not None:
             self.rows[username]["email"] = email
 
@@ -178,11 +270,49 @@ class RowBackedFakeUsers:
     def syncPendingVerification(self, user):
         self.rows[user.getUsername()]["pending"] = user.getPendingVerification()
 
-    def replaceSecurityQuestions(self, username, questions):
+    def syncPhoneVerification(self, user):
+        pass
+
+    def updateSecurityQuestionAttempts(self, username, attempts):
+        pass
+
+    def replaceSecurityQuestions(self, username, questions, verifier):
         pass
 
     def delete(self, username):
         self.rows.pop(username, None)
+
+    def addPendingRegistration(self, user):
+        self.pendingRows[user.getUsername()] = {
+            "email": user.getEmail(), "passwordHash": user.getPasswordHash(),
+            "pending": user.getPendingVerification(),
+        }
+
+    def getPendingRegistration(self, username):
+        row = self.pendingRows.get(username)
+        if row is None:
+            return None
+        user = User(username, row["email"])
+        user.setPasswordHash(*row["passwordHash"])
+        user.loadPendingVerification(*row["pending"])
+        return user
+
+    def findPendingUsername(self, identifier):
+        now = datetime.now(timezone.utc)
+        key = identifier.lower()
+        for username, row in self.pendingRows.items():
+            expiry = row["pending"][2] if row["pending"] else None
+            if expiry is None or expiry <= now:
+                continue
+            if (row["email"].lower() if "@" in key else username.lower()) == key:
+                return username
+        return None
+
+    def syncPendingRegistration(self, user):
+        self.pendingRows[user.getUsername()]["pending"] = user.getPendingVerification()
+
+    def deletePendingRegistration(self, username):
+        self.pendingRows.pop(username, None)
 
 
 def test_verification_survives_being_refetched_like_separate_requests_would():
@@ -210,7 +340,7 @@ def test_wrong_guess_count_survives_being_refetched_too():
     for _ in range(5):
         with pytest.raises(ValidationError, match="Wrong verification code"):
             manager.verifyEmail(manager.users.get("alice"), wrong)  # a fresh User object every time
-    with pytest.raises(ValidationError, match="No email is waiting"):
+    with pytest.raises(ValidationError, match="No code is waiting"):
         manager.verifyEmail(manager.users.get("alice"), code)  # the 5 guesses above discarded it for real
 
 
@@ -243,3 +373,62 @@ def test_setup_security_questions_replaces_the_previous_set(manager):
     manager.setupSecurityQuestions(user, {"First pet?": "Rex"})
     manager.setupSecurityQuestions(user, {"Favorite color?": "Blue"})
     assert list(user.getSecurityQuestions().keys()) == ["Favorite color?"]
+
+
+def test_rq8_combined_verifier_is_the_double_hash_of_the_fixed_order_concatenation(manager, hasher):
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    manager.setupSecurityQuestions(user, {"B question": "answerB", "A question": "answerA"})
+    expected = hashlib.sha256(
+        user.getSecurityQuestions()["A question"]["answerHash"] +  # fixed (sorted) order, not insertion order
+        user.getSecurityQuestions()["B question"]["answerHash"]
+    ).digest()
+    assert user.getSecurityAnswersVerifier() == expected
+
+
+def test_rq8_one_wrong_answer_fails_the_whole_combined_check(manager):
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    manager.setupSecurityQuestions(user, {"First pet?": "Rex", "Favorite color?": "Blue", "City?": "Reno"})
+    # Two of three correct is still a full failure -- RQ8 is one combined verifier, not per-question credit.
+    assert not manager.verifySecurityAnswers(
+        user, {"First pet?": "Rex", "Favorite color?": "Blue", "City?": "wrong"})
+
+
+def test_binding_a_phone_number_requires_the_correct_code(manager):
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    code = manager.requestPhoneVerification(user, "+15551234567")
+    with pytest.raises(ValidationError, match="Wrong verification code"):
+        manager.verifyPhoneNumber(user, "000000")
+    manager.verifyPhoneNumber(user, code)
+    assert user.getPhoneNumber() == "+15551234567"
+
+
+def test_requesting_a_phone_identity_code_without_a_bound_phone_fails(manager):
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    with pytest.raises(ValidationError, match="No phone number is bound"):
+        manager.requestPhoneIdentityCode(user)
+
+
+def test_verify_identity_with_phone_code_does_not_touch_security_question_attempts(tickingManager, clock):
+    user = tickingManager.registerUser("alice", "alice@example.com", STRONG)
+    tickingManager.setupSecurityQuestions(user, {"First pet?": "Rex"})
+    bindCode = tickingManager.requestPhoneVerification(user, "+15551234567")
+    tickingManager.verifyPhoneNumber(user, bindCode)
+    clock.now += 61
+    identityCode = tickingManager.requestPhoneIdentityCode(user)
+    tickingManager.verifyIdentity(user, phoneCode=identityCode)
+    assert user.getSecurityQuestionAttempts() == 0
+
+
+def test_verify_identity_dead_end_without_security_questions_or_phone(manager):
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    with pytest.raises(ValidationError, match="cannot be recovered"):
+        manager.verifyIdentity(user)
+
+
+def test_place_and_lift_account_hold(manager):
+    user = manager.registerUser("alice", "alice@example.com", STRONG)
+    assert not user.isOnHold()
+    manager.placeAccountOnHold(user)
+    assert user.isOnHold()
+    manager.liftAccountHold(user)
+    assert not user.isOnHold()

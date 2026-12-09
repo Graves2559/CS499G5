@@ -26,10 +26,10 @@ export type FileEntry = {
   size?: number;
   favorite?: boolean;
   dateModified?: string;
+  encrypted?: boolean;
 };
 
 export type Preferences = {
-  encryption: boolean;
   lossless: boolean;
   background: string;
 };
