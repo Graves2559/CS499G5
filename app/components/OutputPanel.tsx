@@ -1,4 +1,4 @@
-import { useState, type Dispatch, type SetStateAction, type SyntheticEvent } from "react";
+import { useRef, useState, type Dispatch, type SetStateAction, type SyntheticEvent } from "react";
 import type { OutputType } from "../types";
 import { useFileUrl } from "../hooks/useFileUrl";
 import { saveDownload } from "../infrastructure/download";
@@ -25,6 +25,14 @@ export default function OutputPanel({ outputType, setOutputType, summary, ocrTex
   const outputPdfUrl = useFileUrl(outputPdf);
   const [defineNotice, setDefineNotice] = useState(""); const [defining, setDefining] = useState(false);
   const [definitionOpen, setDefinitionOpen] = useState(false);
+  const tabButtons = useRef<(HTMLButtonElement | null)[]>([]);
+
+  function changeOutput(type: OutputType) {
+    setOutputType(type);
+    setWord("");
+    setDefinitionOpen(false);
+    setDefineNotice("");
+  }
 
   function handleWordSelect(e: SyntheticEvent<HTMLTextAreaElement>) {
     const field = e.currentTarget;
@@ -57,20 +65,37 @@ export default function OutputPanel({ outputType, setOutputType, summary, ocrTex
   </aside>;
 
   return (<section className="panel output-panel" aria-labelledby="output-title">
-          <div className="panel-heading"><h2 id="output-title">Output</h2><div className="select-wrap"><select aria-label="Output type" value={outputType} onChange={e => { setOutputType(e.target.value as OutputType); setWord(""); }}><option>Text</option><option>PDF</option></select><ChevronDown size={16} /></div></div>
-          <div className="output-body result-body">
-            {outputType === "Text" ? <>
+          <div className="panel-heading"><h2 id="output-title">Output</h2><div className="select-wrap"><select aria-label="Output type" value={outputType === "PDF" ? "PDF" : "Text"} onChange={e => changeOutput(e.target.value as OutputType)}><option>Text</option><option>PDF</option></select><ChevronDown size={16} /></div></div>
+          {outputType !== "PDF" && <div className="output-tabs" role="tablist" aria-label="Text output views">
+            {(["Text", "Summary"] as const).map((tab, index) => <button
+              key={tab} ref={button => { tabButtons.current[index] = button; }}
+              id={`output-${tab.toLowerCase()}-tab`} type="button" role="tab"
+              aria-selected={outputType === tab} aria-controls="output-content"
+              tabIndex={outputType === tab ? 0 : -1}
+              onClick={() => changeOutput(tab)}
+              onKeyDown={e => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+                e.preventDefault();
+                const next = e.key === "Home" ? 0 : e.key === "End" ? 1 : 1 - index;
+                changeOutput(next === 0 ? "Text" : "Summary");
+                tabButtons.current[next]?.focus();
+              }}>{tab}</button>)}
+          </div>}
+          <div id="output-content" className="output-body result-body"
+            role={outputType !== "PDF" ? "tabpanel" : undefined}
+            aria-labelledby={outputType !== "PDF" ? `output-${outputType.toLowerCase()}-tab` : undefined}>
+            {outputType !== "PDF" ? <>
               <div className="summary-layout">
-                <textarea className="text-input summary-text" aria-label="Text output" readOnly value={summary || ocrText}
-                  placeholder="Run OCR on a file or submit text to see it here."
+                <textarea className="text-input summary-text" aria-label={outputType === "Summary" ? "Summary output" : "Text output"} readOnly value={outputType === "Summary" ? summary : ocrText}
+                  placeholder={outputType === "Summary" ? "Click Summarize to see the response here." : "Run OCR on a file or submit text to see it here."}
                   onSelect={handleWordSelect} />
                 {definitionPanel}
               </div>
-              <div className="actions">
+              {outputType === "Text" && <div className="actions">
                 <button className="run-button" type="button" disabled={!canSummarize || processing} onClick={onSummarize}>
                   {processing ? "Summarizing..." : "Summarize"}
                 </button>
-              </div>
+              </div>}
             </> : outputType === "PDF" && outputPdf && outputPdfUrl ? <>
               <object className="pdf-viewer" data={outputPdfUrl} type="application/pdf" aria-label={`PDF preview: ${outputPdf.name}`}><p>This browser cannot preview this PDF. Use Download PDF below.</p></object>
               <div className="pdf-download"><span>{outputPdf.name}</span><button className="pill" type="button" onClick={downloadPdf}><Download size={15} />Download PDF</button></div>

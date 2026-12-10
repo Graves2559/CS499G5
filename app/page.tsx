@@ -61,7 +61,7 @@ export default function Home() {
     if (!session) return;
     discardAudio();
     setInput(session.input === "Texts" ? "Texts" : "File");
-    setOutputType(session.outputType === "PDF" ? "PDF" : "Text");
+    setOutputType(["Text", "Summary", "PDF"].includes(session.outputType) ? session.outputType : "Text");
     setText(session.text); setOcrText(session.ocrText ?? (session.input === "Texts" ? session.text : "")); setSummary(session.summary);
     setProcessingOptions(current => ({ ...session.processingOptions, volume: current.volume }));
     setInputFile(session.input === "PDF" ? session.pdfFile : session.imageFile); setOutputPdf(session.outputPdf);
@@ -94,8 +94,6 @@ export default function Home() {
   }
 
   const activeFile = input === "File" ? inputFile : null;
-  const hasCustomPrompt = !!processingOptions.prompt.trim();
-  const previewOriginalPdf = !hasCustomPrompt && outputType === "PDF" && !processingOptions.pdf && isPdf && (!outputPdf || outputPdf === activeFile);
   const canRun = (input === "Texts" ? !!text.trim() : !!activeFile) && !processing;
 
   function chooseFile(candidate?: File) {
@@ -112,12 +110,13 @@ export default function Home() {
     setError(""); setStatus("");
   }
 
-  async function summarize(content: Blob, filename: string, operation: "llm" | "ocr" | "both", busyMessage: string) {
+  async function processContent(content: Blob, filename: string, operation: "llm" | "ocr" | "both", busyMessage: string, destination: "Text" | "Summary", prompt?: string) {
     discardAudio();
     setProcessing(true); setStatus(busyMessage); setError("");
+    const textResult = destination === "Text";
     if (processingOptions.pdf || operation !== "ocr") setOutputPdf(null);
     try {
-      const outputName = operation === "ocr" ? "ocr.txt" : "summary.txt";
+      const outputName = textResult ? "text.txt" : "summary.txt";
       const result = await api.process({
         operation,
         outputEntryId: "output-text",
@@ -125,43 +124,41 @@ export default function Home() {
         outputName,
         ocrModelId: operation !== "llm" ? selectedOcrModel : undefined,
         llmModelId: operation !== "ocr" ? selectedModel : undefined,
-        prompt: operation !== "ocr" ? processingOptions.prompt.trim() || undefined : undefined,
+        prompt,
         content,
         filename,
         symmetricKey: files.keyForEntry("output-text"),
       });
       files.recordServerText("output", result.data, outputName);
-      let savedResult: Partial<ChatSession> = operation === "ocr"
-        ? { ocrText: result.data, summary: "", outputType: "Text", status: "OCR complete.", outputPdf: isPdf ? inputFile : null }
-        : { ocrText: input === "Texts" ? text : ocrText, summary: result.data, outputType: "Text", outputPdf: null, status: "Summary ready." };
-      if (operation === "ocr") {
+      let savedResult: Partial<ChatSession> = textResult
+        ? { ocrText: result.data, summary: "", outputType: "Text", status: "Text ready. Click Summarize when ready.", outputPdf: operation === "ocr" && isPdf ? inputFile : null }
+        : { ocrText, summary: result.data, outputType: "Summary", outputPdf: null, status: "Summary ready." };
+      if (textResult) {
         setOcrText(result.data);
         setSummary("");
         setOutputType("Text");
-        setStatus("OCR complete. Click Summarize below the recognized text when ready.");
+        setStatus("Text ready. Click Summarize when ready.");
       } else {
         setSummary(result.data);
-        setOutputType("Text");
+        setOutputType("Summary");
         setStatus("Summary ready.");
       }
       if (processingOptions.pdf) {
         setStatus("Creating PDF...");
         try {
-          const pdf = await createOutputPdf(result.data, operation === "ocr" ? "ocr.pdf" : "summary.pdf");
+          const pdf = await createOutputPdf(result.data, textResult ? "text.pdf" : "summary.pdf");
           setOutputPdf(pdf);
           files.storeFile("output", pdf);
-          setOutputType("PDF");
           savedResult = {
             ...savedResult,
             outputPdf: pdf,
-            outputType: "PDF",
-            ocrText: operation === "ocr" ? result.data : input === "Texts" ? text : ocrText,
-            summary: operation === "ocr" ? "" : result.data,
-            status: operation === "ocr" ? "OCR PDF ready." : "Summary PDF ready.",
+            ocrText: textResult ? result.data : ocrText,
+            summary: textResult ? "" : result.data,
+            status: textResult ? "Text PDF ready." : "Summary PDF ready.",
           };
-          setStatus(operation === "ocr"
-            ? "OCR PDF ready. Select Text to review or summarize it."
-            : "Summary PDF ready.");
+          setStatus(textResult
+            ? "Text ready. Click Summarize when ready. Your PDF is available in PDF output."
+            : "Summary ready. Your PDF is available in PDF output.");
         } catch {
           setError("The text is ready, but the PDF could not be created. You can still view the text.");
           setStatus("");
@@ -177,43 +174,57 @@ export default function Home() {
   }
 
   async function run() {
+    if (!canRun) return;
+    discardAudio();
     setWord("");
     setError("");
     setStatus("");
+    const prompt = processingOptions.prompt.trim();
+    if (prompt && !selectedModel) { setError("No language model is available to process your prompt."); return; }
     if (input === "Texts") {
       files.storeText("input", text);
+      if (prompt) {
+        await processContent(new Blob([text], { type: "text/plain" }), "input.txt", "llm", "Processing your prompt...", "Text", prompt);
+        return;
+      }
       setOcrText(text);
-      if (!selectedModel) { setError("No summarizer model is available."); return; }
-      await summarize(new Blob([text], { type: "text/plain" }), "input.txt", "llm", "Summarizing...");
+      setSummary("");
+      setOutputPdf(null);
+      setOutputType("Text");
+      const readyMessage = "Text ready. Click Summarize when ready.";
+      setStatus(readyMessage);
+      let pdf: File | null = null;
+      if (processingOptions.pdf) {
+        setProcessing(true);
+        try {
+          pdf = await createOutputPdf(text, "text.pdf");
+          setOutputPdf(pdf);
+          files.storeFile("output", pdf);
+        } catch {
+          setError("The text is ready, but the PDF could not be created. You can still view the text.");
+        } finally {
+          setProcessing(false);
+        }
+      }
+      saveChat({ ocrText: text, summary: "", outputPdf: pdf, outputType: "Text", status: readyMessage });
       return;
     }
 
     if (!activeFile) return;
-    if (previewOriginalPdf) {
-      files.storeFile("output", activeFile);
-      setOutputPdf(activeFile);
-      setStatus("PDF ready.");
-      saveChat({ outputPdf: activeFile, outputType: "PDF", status: "PDF ready." });
-      return;
-    }
     if (!selectedOcrModel) { setError("No OCR model is available."); return; }
-    if (hasCustomPrompt && !selectedModel) { setError("No language model is available to process your prompt."); return; }
-
-    // A prompt needs both document extraction and the language model.
-    if (hasCustomPrompt) {
-      await summarize(activeFile, activeFile.name, "both", "Processing your prompt...");
+    if (prompt) {
+      await processContent(activeFile, activeFile.name, "both", "Processing your prompt...", "Text", prompt);
     } else {
-      // Keep uploaded PDFs available while showing the recognized text.
       files.storeFile("output", activeFile);
       setOutputPdf(isPdf ? activeFile : null);
-      await summarize(activeFile, activeFile.name, "ocr", "Extracting text...");
+      await processContent(activeFile, activeFile.name, "ocr", "Extracting text...", "Text");
     }
   }
     // ---- Text to speech: Play -> Pause -> Resume ----
     const audio = useRef<HTMLAudioElement | null>(null);
     const audioText = useRef("");   // the text the current audio was made from
     const [speech, setSpeech] = useState<"idle" | "loading" | "playing" | "paused">("idle");
-    const speakableText = summary || ocrText;
+    const speakableText = outputType === "Text" ? ocrText : outputType === "Summary" ? summary : summary || ocrText;
   
     function discardAudio() {
       audio.current?.pause();
@@ -254,14 +265,14 @@ export default function Home() {
 
   async function summarizeOcrText() {
     if (!ocrText.trim()) {
-      setError("Run OCR before summarizing.");
+      setError("Click Run to load text before summarizing.");
       return;
     }
     if (!selectedModel) {
       setError("No summarizer model is available.");
       return;
     }
-    await summarize(new Blob([ocrText], { type: "text/plain" }), "ocr.txt", "llm", "Summarizing...");
+    await processContent(new Blob([ocrText], { type: "text/plain" }), "text.txt", "llm", "Summarizing...", "Summary");
   }
 
   return <div className="app-shell" style={{ "--background": preferences.background } as CSSProperties}>
@@ -285,7 +296,7 @@ export default function Home() {
           error={error}
           status={status}
           canRun={canRun}
-          runLabel={hasCustomPrompt ? "Run" : input === "Texts" ? "Summarize" : previewOriginalPdf ? "Show PDF" : "Run OCR"}
+          runLabel="Run"
           models={models}
           selectedModel={selectedModel}
           selectedOcrModel={selectedOcrModel}
