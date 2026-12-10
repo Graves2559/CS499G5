@@ -34,19 +34,30 @@ class OllamaEngine:
         
         if len(text) > MAX_CHUNK_INPUT:
             # Split the text into chunks and summarize each chunk
-            summaries = []
-            output = ""
-            for i in range(len(text) // MAX_CHUNK_INPUT + 1):
-                chunk = text[i * MAX_CHUNK_INPUT : (i + 1) * MAX_CHUNK_INPUT]
-                summary = self.summarize_text(chunk, model_id, "You are summarizing a chunk of text."+str(i+1)+"/"+str(len(text) // MAX_CHUNK_INPUT + 1) + "Don't invent information. Keep important facts.")
-                summaries.append(summary)
-            for i in range(len(summaries)):
-                output += summaries[i].text + "\n"
-            return self.summarize_text(output, model_id, "You are summarizing the summaries of the chunks. Include a brief overview of the main points. Then a conclusion if its fitting. Don't have a header explaining the output. Don't invent information. Keep important facts.")   
+            if prompt == DEFAULT_SUMMARY_PROMPT:
+                summaries = []
+                output = ""
+                for i in range(len(text) // MAX_CHUNK_INPUT + 1):
+                    chunk = text[i * MAX_CHUNK_INPUT : (i + 1) * MAX_CHUNK_INPUT]
+                    summary = self.summarize_text(chunk, model_id, "You are summarizing a chunk of text."+str(i+1)+"/"+str(len(text) // MAX_CHUNK_INPUT + 1) + "Don't invent information. Keep important facts.")
+                    summaries.append(summary)
+                for i in range(len(summaries)):
+                    output += summaries[i].text + "\n"
+                return self.summarize_text(output, model_id, "You are summarizing the summaries of the chunks. Include a brief overview of the main points. Then a conclusion if its fitting. Don't have a header explaining the output. Don't invent information. Keep important facts.")   
+            else:
+                summaries = []
+                output = ""
+                for i in range(len(text) // MAX_CHUNK_INPUT + 1):
+                    chunk = text[i * MAX_CHUNK_INPUT : (i + 1) * MAX_CHUNK_INPUT]
+                    summary = self.summarize_text(chunk, model_id, prompt)
+                    summaries.append(summary)
+                for i in range(len(summaries)):
+                    output += summaries[i].text + "\n"
+                return self.summarize_text(output, model_id, "You are compiling chunks answering the prompt: " + prompt)
         model = model_id or self.default_model
         LLMprompt = (
-            f"{prompt.strip() or DEFAULT_SUMMARY_PROMPT}\n\n"
-            f"{text}"
+        f"{prompt.strip() or DEFAULT_SUMMARY_PROMPT}\n\n"
+        f"{text}"
         )
         try:
             import ollama
