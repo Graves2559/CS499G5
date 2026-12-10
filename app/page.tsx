@@ -17,6 +17,7 @@ import ChatSideBar from "./components/ChatSideBar";
 import SettingsModal from "./components/SettingsModal";
 
 export default function Home() {
+  
   const [input, setInput] = useState<InputType>("File");
   const [outputType, setOutputType] = useState<OutputType>("Text");
   const [text, setText] = useState("");
