@@ -12,7 +12,7 @@ abuse limits, and "what happens when someone signs in" on top.
 from typing import Callable, Optional
 
 from CommonErrors.Errors import TooManyRequestsError, UnauthorizedError
-from WI29_Server.application.Ports import Account, Accounts, AttemptLimiter, EmailSender, SessionStore
+from WI29_Server.application.Ports import Account, Accounts, AttemptLimiter, EmailSender, LoginLog, SessionStore
 
 
 class _NoEmailSender:
@@ -27,29 +27,44 @@ class AuthService:
     # onSignedIn(username) runs every time a session starts, e.g. to give a new user their default folders.
     def __init__(self, accounts: Accounts, sessions: SessionStore,
                  loginLimiter: AttemptLimiter, registerLimiter: AttemptLimiter,
-                 emailSender: Optional[EmailSender] = None, onSignedIn: Optional[Callable[[str], None]] = None):
+                 emailSender: Optional[EmailSender] = None, onSignedIn: Optional[Callable[[str], None]] = None,
+                 loginLog: Optional[LoginLog] = None):
         self.accounts = accounts
         self.sessions = sessions
         self.loginLimiter = loginLimiter
         self.registerLimiter = registerLimiter
         self.emailSender = emailSender or _NoEmailSender()
         self.onSignedIn = onSignedIn
+        self.loginLog = loginLog
 
     # Creates the account if it does not exist yet. The registration password rule is not applied to it.
     def seedAccount(self, username: str, email: str, password: str):
         self.accounts.seedUser(username, email, password)
 
     # Returns a session token. `identifier` is a username or an email address.
-    def login(self, identifier: str, password: str) -> str:
+    # `ip` is only used for the login log (every attempt, successful or not, is recorded there).
+    def login(self, identifier: str, password: str, ip: str = "") -> str:
         key = identifier.strip().lower()
         if self.loginLimiter.blocked(key):
+            self._logLogin(identifier, ip, False)
             raise TooManyRequestsError("Too many failed attempts. Try again in a minute.")
         user = self.accounts.authenticateUser(identifier, password)
         if user is None:
             self.loginLimiter.record(key)
+            self._logLogin(identifier, ip, False)
             raise UnauthorizedError("Incorrect username or password.")
         self.loginLimiter.reset(key)
+        self._logLogin(user.getUsername(), ip, True)
         return self._startSession(user.getUsername())
+
+    def _logLogin(self, username: str, ip: str, success: bool):
+        # A logging problem (e.g. a read-only file) must never stop anyone from signing in.
+        if self.loginLog is None:
+            return
+        try:
+            self.loginLog.record(username, ip, success)
+        except Exception as error:
+            print(f"Could not write the login log ({error}).")
 
     # Creates a PENDING registration and emails a verification code (RQ1 strict reading: nothing is created
     # in `users` until completeRegistration succeeds). Does NOT sign in yet. The email goes out before the
@@ -66,8 +81,9 @@ class AuthService:
 
     # Confirms the code from register() and signs in -- this is the moment the account actually starts
     # existing. Raises ValidationError on a wrong/expired code, or no such pending registration.
-    def verifyRegistration(self, username: str, code: str) -> str:
+    def verifyRegistration(self, username: str, code: str, ip: str = "") -> str:
         user = self.accounts.completeRegistration(username.strip(), code)
+        self._logLogin(user.getUsername(), ip, True)
         return self._startSession(user.getUsername())
 
     # Sends a fresh code to the same pending registration (e.g. "Resend code"). RQ7's 60s cooldown /

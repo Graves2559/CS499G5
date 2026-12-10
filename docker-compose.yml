@@ -35,6 +35,10 @@ services:
       SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
       # Reaches the ollama service below instead of the ollama Python package's localhost:11434 default.
       OLLAMA_HOST: ${WI29_OLLAMA_HOST:-http://ollama:11434}
+      # Every login attempt is appended to ./logs/logins.txt on your computer.
+      LOGIN_LOG_PATH: /app/logs/logins.txt
+    volumes:
+      - ./logs:/app/logs
     depends_on:
       postgres:
         condition: service_healthy

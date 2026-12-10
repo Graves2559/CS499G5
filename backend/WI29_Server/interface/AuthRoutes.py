@@ -25,6 +25,12 @@ from WI29_Server.interface.Schemas import (
 from WI29_Server.interface.Session import SESSION_COOKIE, setSessionCookie
 
 
+# Behind the Cloudflare tunnel the TCP peer is the tunnel, so the visitor's address is in a header.
+def clientIp(request: Request) -> str:
+    forwarded = request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for", "")
+    return forwarded.split(",")[0].strip() or (request.client.host if request.client else "")
+
+
 def buildAuthRouter(auth: AuthService, sessionSeconds: int) -> APIRouter:
     router = APIRouter()
 
@@ -34,7 +40,7 @@ def buildAuthRouter(auth: AuthService, sessionSeconds: int) -> APIRouter:
 
     @router.post("/api/login")
     def login(body: LoginBody, request: Request, response: Response):
-        return startSession(request, response, auth.login(body.username, body.password))
+        return startSession(request, response, auth.login(body.username, body.password, clientIp(request)))
 
     @router.post("/api/register")
     def register(body: RegisterBody):
@@ -43,7 +49,7 @@ def buildAuthRouter(auth: AuthService, sessionSeconds: int) -> APIRouter:
 
     @router.post("/api/register/verify")
     def verifyRegistration(body: VerifyRegistrationBody, request: Request, response: Response):
-        return startSession(request, response, auth.verifyRegistration(body.username, body.code))
+        return startSession(request, response, auth.verifyRegistration(body.username, body.code, clientIp(request)))
 
     @router.post("/api/register/resend")
     def resendRegistrationCode(body: ResendCodeBody):

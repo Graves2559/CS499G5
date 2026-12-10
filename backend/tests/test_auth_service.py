@@ -246,3 +246,39 @@ def test_password_reset_request_for_an_unknown_account_sends_nothing_and_does_no
 def test_password_reset_confirm_for_an_unknown_account_fails_like_a_wrong_code(auth):
     with pytest.raises(Exception, match="Wrong verification code"):
         auth.resetPassword("nobody", "123456", NEW_STRONG)
+
+
+class FakeLoginLog:
+    def __init__(self):
+        self.entries = []
+
+    def record(self, username, ip, success):
+        self.entries.append((username, ip, success))
+
+
+def test_every_login_attempt_is_logged_with_its_ip(clock):
+    log = FakeLoginLog()
+    auth = AuthService(
+        UserManager(FakeUsers(), FakeHasher(), clock=lambda: datetime.fromtimestamp(clock.now, tz=timezone.utc)),
+        InMemorySessionStore(3600, clock),
+        SlidingWindowLimiter(5, 60, clock=clock),
+        SlidingWindowLimiter(2, 60, clock=clock),
+        emailSender=FakeEmailSender(),
+        loginLog=log,
+    )
+    registerAndVerify(auth, "alice", "alice@example.com", STRONG)
+    log.entries.clear()
+    with pytest.raises(UnauthorizedError):
+        auth.login("alice", "wrong", "10.0.0.5")
+    auth.login("alice@example.com", STRONG, "10.0.0.6")
+    assert log.entries == [("alice", "10.0.0.5", False), ("alice", "10.0.0.6", True)]
+
+
+def test_a_failing_login_log_never_blocks_signing_in(auth):
+    class BrokenLog:
+        def record(self, username, ip, success):
+            raise OSError("read-only file system")
+
+    auth.loginLog = BrokenLog()
+    registerAndVerify(auth, "alice", "alice@example.com", STRONG)
+    assert auth.username(auth.login("alice", STRONG, "10.0.0.5")) == "alice"

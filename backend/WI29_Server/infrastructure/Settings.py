@@ -33,6 +33,8 @@ class Settings:
     smtpPassword: str = ""
     smtpFromAddress: str = ""
     smtpUseTls: bool = True
+    # Every login attempt (successful or not) is appended here, in the same layout as `last`/`lastb` output.
+    loginLogPath: str = "logins.txt"
 
     @staticmethod
     def fromEnv() -> "Settings":
@@ -54,6 +56,7 @@ class Settings:
             smtpPassword=env("SMTP_PASSWORD", ""),
             smtpFromAddress=env("SMTP_FROM_ADDRESS", ""),
             smtpUseTls=env("SMTP_USE_TLS", "true").lower() not in ("false", "0", "no"),
+            loginLogPath=env("LOGIN_LOG_PATH", "logins.txt"),
         )
 
     def conninfo(self, database: str) -> str:

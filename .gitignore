@@ -229,3 +229,6 @@ __marimo__/
 /node_modules/
 /work/
 /.venv-rapidocr/
+
+# Login attempt log (IP addresses), written by the server
+logs/

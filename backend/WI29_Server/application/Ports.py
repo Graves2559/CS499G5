@@ -191,6 +191,10 @@ class AttemptLimiter(Protocol):
     def reset(self, key: str) -> None: ...
 
 
+class LoginLog(Protocol):
+    def record(self, username: str, ip: str, success: bool) -> None: ...
+
+
 class SymmetricKeyVault(Protocol):
     '''What FileService/KeyService need from a user's zero-knowledge symmetric-key encryption (implemented
     structurally by Security's EncryptionManager -- Security.application.KeyRecord.KeyRecord satisfies the

@@ -34,6 +34,7 @@ from WI29_Server.application.KeyService import KeyService
 from WI29_Server.application.Ports import SmsSender
 from WI29_Server.infrastructure.ConsoleEmailSender import ConsoleEmailSender
 from WI29_Server.infrastructure.ConsoleSmsSender import ConsoleSmsSender
+from WI29_Server.infrastructure.FileLoginLog import FileLoginLog
 from WI29_Server.infrastructure.MemoryStores import InMemorySessionStore, SlidingWindowLimiter
 from WI29_Server.infrastructure.MongoContentStore import MongoContentStore
 from WI29_Server.infrastructure.PostgresChatRepository import PostgresChatRepository
@@ -93,6 +94,7 @@ def buildContainer(settings: Optional[Settings] = None) -> Container:
                                      s.smtpFromAddress, s.smtpUseTls)
                     if s.smtpHost else ConsoleEmailSender()),
         onSignedIn=files.ensureDefaultFolders,  # everyone who signs in has their default folders
+        loginLog=FileLoginLog(s.loginLogPath),
     )
     keys = KeyService(userManager, vault)
     # RQ6: no real SMS provider is configured yet -- prints to the server logs instead, mirroring
