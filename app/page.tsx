@@ -303,14 +303,19 @@ export default function Home() {
         <OutputPanel
           outputType={outputType}
           setOutputType={setOutputType}
+
           summary={summary}
           ocrText={ocrText}
+
           canSummarize={!!ocrText.trim() && !!selectedModel}
           processing={processing}
           onSummarize={() => { void summarizeOcrText(); }}
+          
           outputPdf={outputPdf}
+
           word={word}
           setWord={setWord}
+
           onSpeak={() => { void toggleSpeech(); }}
           speech={speech}
           canSpeak={!!speakableText.trim()}
