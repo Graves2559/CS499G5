@@ -101,7 +101,7 @@ export function useChats(gateway: FilesGateway, signedIn: boolean, reportError: 
     },
 
     create(current: ChatSession): ChatSession | null {
-      //if (isBlank(current)) return null;
+      if (isBlank(current)) return null;
       const fresh = newChat();
       setChats(list => [fresh, ...keep(list, current)]);
       setActiveId(fresh.id);
