@@ -245,6 +245,7 @@ export default function Home() {
       if (!speakableText.trim()) return;
       discardAudio();                 // the text changed, so drop the old audio
       setSpeech("loading");
+      setError("");                   // clear any earlier error (e.g. a previous "Please sign in.") now that we're retrying
       try {
         const player = new Audio(URL.createObjectURL(await api.speak(speakableText)));
         player.volume = processingOptions.volume / 100;
